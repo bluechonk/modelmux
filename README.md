@@ -24,7 +24,7 @@
 ### 从 npm 安装（推荐）
 
 ```bash
-npm i -g modelmux        # 装完得到 mx 与 modelmux 两个等价命令
+npm i -g @bluechonk/modelmux   # 装完得到 mx 与 modelmux 两个等价命令
 
 mx start                 # 启动网关（守护式，端口 4412）
 mx login <cid>           # 登录某个渠道（按渠道的登录方式）

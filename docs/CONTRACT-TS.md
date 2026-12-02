@@ -136,8 +136,9 @@ modelmux/                      ← 仓库根 = 工作区根
 3. **`bin` 路径不带 `./` 前缀**（`"mx": "dist/cli.bundle.js"`）：npm 11 发布时做归一化，带前缀会被改写。
 4. **`prepack` 复制仓库根的 LICENSE 到包根**：npm 只收录包根目录的 LICENSE，仓库根是许可证的唯一副本。
 5. **`prepublishOnly` 先跑 `npm run build`**：发布的 `dist/` 与当前源码一致。
+6. **发布名是 scoped `@bluechonk/modelmux`**：unscoped `modelmux` 被 npm 的相似名规则拒绝（撞既有包 `model-mux`）。`publishConfig.access` 固定 `public`，否则 scoped 包默认 restricted；本机默认 registry 是镜像站，发布要显式带 `--registry=https://registry.npmjs.org`。
 
-发布前的自检：`cd packages/cli && npm publish --dry-run` —— 输出里除「需要登录」外**不应有任何
+发布前的自检：`cd packages/cli && npm publish --dry-run --registry=https://registry.npmjs.org` —— 输出里除「需要登录」外**不应有任何
 `npm warn publish`**；有任何一条都先修掉再发。
 
 ### 2.2 渠道**总数**不得写死在文档与注释里

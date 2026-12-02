@@ -1,5 +1,5 @@
 {
-  "name": "modelmux",
+  "name": "@bluechonk/modelmux",
   "version": "0.1.6",
   "type": "module",
   "description": "多渠道本地模型池网关 CLI：多个渠道汇成一个 OpenAI 兼容端点，对外暴露各渠道真实模型",
@@ -26,6 +26,9 @@
     "@types/node": "^22.10.0",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.2"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "repository": {
     "type": "git",
