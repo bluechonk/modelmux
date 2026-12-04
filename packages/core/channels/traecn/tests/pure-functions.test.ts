@@ -12,6 +12,8 @@ import {
   deriveCheckinDeviceId,
   deriveMarketUserId,
   deriveSessionId,
+  parsePastedCallback,
+  traceOf,
 } from "../dist/cred.js";
 import { classifyError, quotaResetAt, quotaSignal } from "../dist/upstream.js";
 
@@ -127,5 +129,51 @@ describe("deriveMarketUserId / deriveSessionId：签到头派生", () => {
   it("同 uid 派生结果稳定（每账号恒定，跨进程一致）", () => {
     assert.equal(deriveMarketUserId("uid-a"), deriveMarketUserId("uid-a"));
     assert.equal(deriveSessionId("uid-a"), deriveSessionId("uid-a"));
+  });
+});
+
+describe("parsePastedCallback：登录注入的三道关", () => {
+  const TRACE = "0123456789abcdef";
+  const MACHINE = "a".repeat(32);
+  const DEVICE = "b".repeat(32);
+  const ok = `http://127.0.0.1:18080/authorize?token=t&loginTraceID=${TRACE}&machine_id=${MACHINE}&device_id=${DEVICE}`;
+
+  it("trace 一致才认，其余一律 null", () => {
+    assert.ok(parsePastedCallback(ok, TRACE, "127.0.0.1"));
+    assert.equal(parsePastedCallback(ok, "ffffffffffffffff", "127.0.0.1"), null, "trace 不符");
+  });
+
+  it("回调没带 loginTraceID → 拒绝（不可退化成「谁先回调谁生效」）", () => {
+    const noTrace = `http://127.0.0.1:18080/authorize?token=t&machine_id=${MACHINE}`;
+    assert.equal(parsePastedCallback(noTrace, TRACE, "127.0.0.1"), null);
+  });
+
+  it("路径多一段 → 拒绝（上游精确匹配，粘贴通道同口径）", () => {
+    const suffixed = `http://127.0.0.1:18080/authorize/${TRACE}?token=t&loginTraceID=${TRACE}`;
+    assert.equal(parsePastedCallback(suffixed, TRACE, "127.0.0.1"), null);
+  });
+
+  it("非 http 协议、陌生 host → 拒绝", () => {
+    assert.equal(parsePastedCallback(ok.replace("http://", "https://"), TRACE, "127.0.0.1"), null);
+    assert.equal(parsePastedCallback(ok.replace("127.0.0.1", "evil.example"), TRACE, "127.0.0.1"), null);
+  });
+});
+
+describe("traceOf：登录 trace 派生", () => {
+  it("取 machine+device 拼接收尾 16 位（与授权 URL 同源）", () => {
+    const m = "1".repeat(32);
+    const d = "2".repeat(32);
+    assert.equal(traceOf(m, d), `${m}${d}`.slice(-16));
+    assert.equal(traceOf(m, d).length, 16);
+  });
+
+  it("trace 只由 device 尾段决定，device 每次随机即每次不同", () => {
+    // 两个 id 都是 32 hex，拼接后末 16 位恒来自 deviceId —— trace 的可预测性因此
+    // 完全取决于 deviceId 的随机性（每次 login() 新生成），machine 变化不改变 trace。
+    const m = "1".repeat(32);
+    assert.equal(traceOf(m, "2".repeat(32)), "2".repeat(16));
+    assert.equal(traceOf("3".repeat(32), "2".repeat(32)), traceOf(m, "2".repeat(32)));
+    // device 变则 trace 变
+    assert.notEqual(traceOf(m, "2".repeat(32)), traceOf(m, "2".repeat(15) + "5"));
   });
 });

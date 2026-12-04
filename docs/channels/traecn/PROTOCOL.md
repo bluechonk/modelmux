@@ -190,8 +190,14 @@ Body: {"ClientID":"ono9krqynydwx5","RefreshToken":"<refreshToken>","ClientSecret
 
 **回调路径固定 `/authorize`，不带任何后缀或 query**：上游对 `auth_callback_url` 做整条 URL
 精确匹配（实测 2026-12-05，见 §9.2），路径多一段即授权页失败。防注入因此改用
-`loginTraceID` 关联：回调必须回传与本次登录 `login_trace_id` 相同的值，对不上的请求直接
-404。粘贴通道同样校验 host 与 trace（`packages/core/channels/traecn/src/cred.ts:622-660`）。
+`loginTraceID` 关联，且**校验是强制的**：回调必须回传与本次登录 `login_trace_id` 相同的值，
+缺参数与值不符同样拒绝（缺 trace 但带 token 时返回可诊断文案，提示上游可能已停止回显）。
+粘贴通道同口径（`packages/core/channels/traecn/src/cred.ts:509-540`、`:661-672`）。
+
+取舍：把 trace 当可选会退化成「谁先回调谁生效」的登录 CSRF —— 攻击者在用户登录期间塞一条
+带自己 token 的回调即可让本机按他的身份入池。代价是上游若不再回显 trace，登录会明确失败。
+`trae2api-hub` 的 `docs/OAUTH.md` 记了同样的取舍：官方客户端静态代码未证明各地区都回显
+trace，但选择「未带 trace 的回调明确失败，不猜测、不绑定到最近会话」。`[参考]`
 
 **身份生成**：`machine_id` = 16 随机字节的 32 位 hex；`device_id` 同样 **32 位 hex**
 （协议要求 hex 形态，`packages/core/channels/traecn/src/cred.ts:249-251`）。
@@ -445,7 +451,7 @@ event:done   | data:{"finish_reason":"stop"}
 - `4027`：本仓**没有** `4027` 专门分支：同样落点是 4xx 兜底的 `client`（`classifyUpstreamError`）
 - `4023` / `3003`：白名单逻辑在 `src/catalog.ts:24-40`（`channelWhitelist`）
 - `9074`：`src/billing.ts:186-201` 的 `handleDeviceRateLimit`，它调用的
-  `rotateCheckinGeneration` 定义在 `src/cred.ts:864`
+  `rotateCheckinGeneration` 定义在 `src/cred.ts:879`
 
 **流内 `event:error`** 只被转成一个 error 帧（`code` 一律转字符串保真转发），
 共享层原样写给客户端 —— 产出逻辑在 `src/upstream.ts:907-924`（`handleEvent` 的错误分支）。

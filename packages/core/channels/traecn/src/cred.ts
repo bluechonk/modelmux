@@ -315,7 +315,7 @@ function fixNickname(raw: string, uid = ""): string {
  * 一个值两处用：写进授权 URL 的 `login_trace_id`，以及回调认领时的比对基准
  * （上游会在回调里原样回传 `loginTraceID`）。两边必须同源，否则认领不上。
  */
-function traceOf(machineId: string, deviceId: string): string {
+export function traceOf(machineId: string, deviceId: string): string {
   return `${machineId}${deviceId}`.slice(-16);
 }
 
@@ -483,9 +483,13 @@ function listenOn(server: Server, port: number): Promise<number> {
  * 落「登录失败 / 网络错误」）。所以防注入不能靠路径里的 nonce，改用它：
  *
  * 回调必须带 `loginTraceID` 且等于本次登录派生的 trace（`machineId+deviceId` 末 16 位）。
- * 绑非回环时同网段攻击者要伪造这条回调，得先知道本次生成的 machine/device；
- * 这两个值只出现在用户自己的浏览器地址栏里。弱于路径 nonce，但上游不接受
- * 任何带后缀的回调路径，这是唯一可行形态。
+ * 校验是**强制**的：缺参数与值不符同样拒绝。绑非回环时同网段攻击者要伪造这条回调，
+ * 得先知道本次生成的 machine/device；这两个值只出现在用户自己的浏览器地址栏里。
+ * 弱于路径 nonce，但上游不接受任何带后缀的回调路径，这是唯一可行形态。
+ *
+ * 已知风险（与 `trae2api-hub` 的取舍一致）：官方客户端静态代码没有证明所有地区都会
+ * 回显 `loginTraceID`。若上游某天不再回显，登录会**明确失败**并留下可诊断的页面文案，
+ * 而不是退化成「谁先回调谁生效」的登录 CSRF。
  */
 async function startCallbackServer(
   trace: string,
@@ -515,12 +519,23 @@ async function startCallbackServer(
     for (const [key, value] of url.searchParams) {
       if (!(key in flat)) flat[key] = value; // 同名参数取第一个
     }
-    // 关联校验：上游回调会回传 loginTraceID（本次登录派生的 trace）。
-    // 对不上说明不是这次发起的授权（重复登录、他处注入），按未找到处理。
+    // 关联校验（**强制**）：回调必须回传 loginTraceID 且等于本次登录的 trace。
+    // 缺参数与值不符同样拒绝 —— 把这里放开等于允许任何人在用户登录期间塞一条带上
+    // 他自己 token 的回调，让本机按他的身份入池（登录 CSRF）。
     const trace = flat["loginTraceID"] ?? flat["login_trace_id"] ?? "";
-    if (trace && trace !== expectedTrace) {
+    if (trace !== expectedTrace) {
+      // 两种情况分开写文案：携带了 token 却完全没有 trace，几乎只可能是上游不再回显
+      // （官方静态代码未证明各地区都回显），这种失败要能被用户读懂并上报；
+      // 值不符则按未找到处理，不透露任何信息。
+      const noTrace = trace === "";
+      const looksLikeCallback = Boolean(flat["token"] || flat["access_token"] || flat["refreshToken"] || flat["refresh_token"]);
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("not found");
+      res.end(
+        noTrace && looksLikeCallback
+          ? "traecn: 回调里没有 loginTraceID，无法确认是本次登录（上游可能已停止回显该字段）。" +
+            "为防登录注入，本次回调被拒绝；详情见 docs/channels/traecn/PROTOCOL.md §2.1。"
+          : "not found",
+      );
       return;
     }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -643,7 +658,7 @@ interface LoginOptions {
  *   2. host 必须是本次登录的对外地址（或回环）；
  *   3. path 必须是 `CALLBACK_PATH`，且 `loginTraceID` 等于本次登录的 trace。
  */
-function parsePastedCallback(
+export function parsePastedCallback(
   text: string,
   trace: string,
   expectedHost: string,
@@ -666,7 +681,7 @@ function parsePastedCallback(
     if (!(key in flat)) flat[key] = value;
   }
   const got = flat["loginTraceID"] ?? flat["login_trace_id"] ?? "";
-  if (got && got !== trace) return null;
+  if (got !== trace) return null;
   return flat;
 }
 
