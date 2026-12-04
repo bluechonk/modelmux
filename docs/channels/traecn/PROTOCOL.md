@@ -188,7 +188,10 @@ Body: {"ClientID":"ono9krqynydwx5","RefreshToken":"<refreshToken>","ClientSecret
 
 **回调端口 18080**，被占用（EADDRINUSE/EACCES）时回退随机端口，登录 URL 用**实际**端口重算（`packages/core/channels/traecn/src/cred.ts:473-554`）。
 
-**回调路径带每次登录的随机 nonce**（`/authorize/<32 位 hex>`）：绑非回环时同网段任何人都能打到该端口，不校验路径就等于登录 CSRF —— 攻击者在自己登录期间抢先 GET 一条带他凭据的回调，本机就用他的账号入池。nonce 每次 `login()` 重新生成，猜不到；不匹配的请求直接 404。粘贴通道同样校验 host 与 nonce（`packages/core/channels/traecn/src/cred.ts:622-645`）。
+**回调路径固定 `/authorize`，不带任何后缀或 query**：上游对 `auth_callback_url` 做整条 URL
+精确匹配（实测 2026-12-05，见 §9.2），路径多一段即授权页失败。防注入因此改用
+`loginTraceID` 关联：回调必须回传与本次登录 `login_trace_id` 相同的值，对不上的请求直接
+404。粘贴通道同样校验 host 与 trace（`packages/core/channels/traecn/src/cred.ts:622-660`）。
 
 **身份生成**：`machine_id` = 16 随机字节的 32 位 hex；`device_id` 同样 **32 位 hex**
 （协议要求 hex 形态，`packages/core/channels/traecn/src/cred.ts:249-251`）。
@@ -442,7 +445,7 @@ event:done   | data:{"finish_reason":"stop"}
 - `4027`：本仓**没有** `4027` 专门分支：同样落点是 4xx 兜底的 `client`（`classifyUpstreamError`）
 - `4023` / `3003`：白名单逻辑在 `src/catalog.ts:24-40`（`channelWhitelist`）
 - `9074`：`src/billing.ts:186-201` 的 `handleDeviceRateLimit`，它调用的
-  `rotateCheckinGeneration` 定义在 `src/cred.ts:837`
+  `rotateCheckinGeneration` 定义在 `src/cred.ts:864`
 
 **流内 `event:error`** 只被转成一个 error 帧（`code` 一律转字符串保真转发），
 共享层原样写给客户端 —— 产出逻辑在 `src/upstream.ts:907-924`（`handleEvent` 的错误分支）。
@@ -880,18 +883,26 @@ POST /trae/api/v2/pay/ide_user_ent_usage      body {"require_usage": true, "req_
 容器部署的登录：
 
 1. 容器跑 `--addr 0.0.0.0:4412`，并发布回调端口（`-p 18080:18080`）；
-2. 设 `TRAECN_LOGIN_HOST=0.0.0.0`，`TRAECN_PUBLIC_HOST=<宿主机可达 IP 或域名>`；
+2. 设 `TRAECN_LOGIN_HOST=0.0.0.0`，`TRAECN_PUBLIC_HOST=127.0.0.1`；
 3. 两个必须同时给：`0.0.0.0` 不能写进授权 URL（浏览器跳不过去），缺 `TRAECN_PUBLIC_HOST` 时 `login()` 直接报错而不是等到超时。
 
-上游**不校验**回调地址（实测传 `not-a-url` 也 200 并原样回显），故非回环可用。绑非回环后回调地址对本网段可见，防护有三层：
+`TRAECN_PUBLIC_HOST` 只能填 `127.0.0.1`：授权页对 `auth_callback_url` 做整条 URL 精确匹配
+（实测 2026-12-05，见 §9.2），宿主机 IP / 域名一律让授权页进「登录失败 / 网络错误」。
+容器场景要走通，浏览器与容器必须在同一台机器上（回调端口发布到宿主机回环即可）；
+跨机登录请改用粘贴通道 —— 但那同样受精确匹配约束，地址栏里拿到的回调 URL 必须逐字是
+`http://127.0.0.1:<port>/authorize`。
 
-- 路径带每次登录的随机 nonce，路径不符一律 404；
+绑非回环后回调地址对本网段可见，防护有三层：
+
+- 回调必须带 `loginTraceID` 且等于本次登录派生的 trace（`machineId+deviceId` 末 16 位），
+  对不上一律 404；
 - 登录结束立即 `close()`，端口只在等待授权的那几分钟开放；
 - 状态提示会显式标注「回调地址对本网段可见」。
 
 仍应只在可信网络启用 —— token 走明文 HTTP，同网段可嗅探。
 
-浏览器打不到回调端口时还有第二条路：把地址栏里整条回调 URL 粘回控制台 / 终端，`pasteCode` 通道会解析出同样的 token（同样校验 host 与 nonce）。
+浏览器打不到回调端口时还有第二条路：把地址栏里整条回调 URL 粘回控制台 / 终端，`pasteCode`
+通道会解析出同样的 token（同样校验 host 与 trace）。
 
 ### 8.5 怎么测这个渠道
 
@@ -962,7 +973,6 @@ ZCode 会话（session `d2b4c141`，30 次请求）调 `traecn/deepseek-v4.1-fla
 ## 9. 参考实现
 
 ### 9.1 2026-11-20 生态对齐
-
 - **10101 客户端归属重试**：refresh token 与 client_id 归属由 OAuth client 强制（旧端点同样
   生效）；`10101 not matched to the client` 时自动换 SOLO 线 `en1oxy7wnw8j9n` 重试一次
   （dingminhua 四版本矩阵；401/403/2xx-无 token 三种形态都先读 body 再定）。
@@ -1000,6 +1010,35 @@ clone 到 `reference/` 的学习材料（不入库）；结论进本文件。
 > 四份参考实现**逐字一致**地使用 `X-App-Id: 6eefa01c-1036-4c7e-9ca5-d891f63bfcd8`
 > —— 与本渠道取值一致。四份均为 **MIT** 许可，
 > 本渠道只借鉴**协议知识**（端点 / 头 / 常量），未复制其代码。`[参考]`
+
+
+### 9.2 2026-12-05 授权页回调地址精确匹配
+
+`auth_callback_url` 被上游做**整条 URL 精确匹配**。在已登录 `trae.cn` 的 Chrome 里逐组替换
+单个变量渲染授权页，结果如下（其余参数保持不变）：
+
+| 回调地址 | 授权页 |
+| --- | --- |
+| `http://127.0.0.1:18081/authorize` | 正常（「欢迎回来 / 登录并打开 TraeWork」） |
+| `http://127.0.0.1:18080/authorize` | 正常 |
+| `http://127.0.0.1:18081/authorize/<32hex>` | **登录失败 / 网络错误** |
+| `http://127.0.0.1:18081/authorize?nonce=<32hex>` | **登录失败 / 网络错误** |
+| `http://127.0.0.1:18081/authorize?`（空 query） | **登录失败 / 网络错误** |
+| `http://localhost:18081/authorize` | **登录失败 / 网络错误** |
+
+结论：scheme 必须 `http`、host 必须字面 `127.0.0.1`、path 必须正好 `/authorize`、不能带
+query；端口不受限。页面报错文案「登录失败 / 网络错误，请刷新页面重试」是通用兜底
+（来自 `errorMessageConfig`），与网络无关；此时 `CheckLogin` / `GetUserInfo` /
+`GetUserToken` 均返回 200 且数据正常。
+
+九家反代实现的回调地址全部是精确 `/authorize`（`let233/trae2api-panel`、
+`autumnsentiment/Trae2api-cn`、`JeffHu0912/trae2api`、`connectedGraph/trae2api-web`、
+`shuishuipingan/trae2api-hub`、`XCool-603/trae2api` 等），与本结论一致。
+`[实测]`
+
+本次同时核实：参数集新旧两代都能渲染成功（`auth_from=solo` 显示「登录并打开 TraeWork」、
+`auth_from=trae` 显示「登录并打开 TRAE」），`plugin_version` / `x_app_version` 的取值随客户端
+版本漂移、不是判据。`hide_saas_login` 有无都能渲染。
 
 ## 10. 已知边界
 

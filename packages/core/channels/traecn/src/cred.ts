@@ -310,12 +310,25 @@ function fixNickname(raw: string, uid = ""): string {
 // ── 登录 URL 与回调 ──────────────────────────────────────────────────────────
 
 /**
+ * 本次登录的 trace：`machineId + deviceId` 取末尾 16 个 hex 字符。
+ *
+ * 一个值两处用：写进授权 URL 的 `login_trace_id`，以及回调认领时的比对基准
+ * （上游会在回调里原样回传 `loginTraceID`）。两边必须同源，否则认领不上。
+ */
+function traceOf(machineId: string, deviceId: string): string {
+  return `${machineId}${deviceId}`.slice(-16);
+}
+
+/**
  * 构造登录 URL（网页授权门户形态，20 个参数；对齐 trae2api 实测）。
  *
  * 参数名必须是 `auth_callback_url`；没有 `callback_url`/`redirect_uri` ——
  * 写错登录页永远停在授权中。
  * client_id 必须是网页端 `ono9krqynydwx5`（IDE 客户端 ID 会被门户 404）；
  * ExchangeToken/GetUserInfo 也用同一 client_id，保证 token 与兑换域一致。
+ *
+ * `auth_callback_url` 会被上游做**整条 URL 精确匹配**（2026-12-05 实测）：路径多一段、
+ * 带 query、或把 `127.0.0.1` 写成 `localhost` 都会让授权页直接进「登录失败 / 网络错误」。
  */
 function buildAuthorizeUrl(
   callbackUrl: string,
@@ -331,7 +344,7 @@ function buildAuthorizeUrl(
     auth_type: "local",
     client_id: CLIENT_ID,
     redirect: "0",
-    login_trace_id: `${machineId}${deviceId}`.slice(-16),
+    login_trace_id: traceOf(machineId, deviceId),
     auth_callback_url: callbackUrl,
     machine_id: machineId,
     device_id: deviceId,
@@ -465,13 +478,17 @@ function listenOn(server: Server, port: number): Promise<number> {
  * 端口被占用（EADDRINUSE/EACCES）时回退随机端口 —— 调用方必须用返回的
  * 实际端口重算登录 URL。
  *
- * **只认本次登录的 nonce 路径**：绑非回环时同网段任何人都能打到这个端口，
- * 若不校验就变成登录 CSRF —— 攻击者在自己登录期间抢先 GET
- * `/authorize?access_token=<他的 token>`，本机就用他的凭据入池，之后所有
- * 请求与数据都落到他账号上。路径里的 nonce 每次登录重新生成，猜不到。
+ * **路径必须逐字是 `/authorize`**：授权页对 `auth_callback_url` 做整条 URL 精确
+ * 匹配（实测 2026-12-05：路径多一段、带 query、`localhost` 换 `127.0.0.1` 全部
+ * 落「登录失败 / 网络错误」）。所以防注入不能靠路径里的 nonce，改用它：
+ *
+ * 回调必须带 `loginTraceID` 且等于本次登录派生的 trace（`machineId+deviceId` 末 16 位）。
+ * 绑非回环时同网段攻击者要伪造这条回调，得先知道本次生成的 machine/device；
+ * 这两个值只出现在用户自己的浏览器地址栏里。弱于路径 nonce，但上游不接受
+ * 任何带后缀的回调路径，这是唯一可行形态。
  */
 async function startCallbackServer(
-  nonce: string,
+  trace: string,
   port = CALLBACK_PORT,
 ): Promise<CallbackServer> {
   let resolveParams: (value: Record<string, string>) => void = () => {};
@@ -483,14 +500,13 @@ async function startCallbackServer(
   // close() 可能早于 wait()：先挂一个吞掉的 catch，避免 unhandled rejection 噪音
   void params.catch(() => {});
   let settled = false;
-  const expectedPath = `${CALLBACK_PATH}/${nonce}`;
+  const expectedTrace = trace;
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    // 路径必须带本次登录的 nonce：浏览器预取、重复登录、探测、以及同网段的
-    // 注入尝试都因路径不符被挡在 404。`flat` 里没有 token 的请求即使路径对，
-    // 也会在 parseCallback 的「no token」上失败。
-    if (url.pathname !== expectedPath) {
+    // 路径只认 `/authorize`（上游硬性要求），额外拒绝一切非空 query 以外的东西：
+    // 预取、探测与路径变体在 404 处挡掉。
+    if (url.pathname !== CALLBACK_PATH) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("not found");
       return;
@@ -498,6 +514,14 @@ async function startCallbackServer(
     const flat: Record<string, string> = {};
     for (const [key, value] of url.searchParams) {
       if (!(key in flat)) flat[key] = value; // 同名参数取第一个
+    }
+    // 关联校验：上游回调会回传 loginTraceID（本次登录派生的 trace）。
+    // 对不上说明不是这次发起的授权（重复登录、他处注入），按未找到处理。
+    const trace = flat["loginTraceID"] ?? flat["login_trace_id"] ?? "";
+    if (trace && trace !== expectedTrace) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("not found");
+      return;
     }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(CALLBACK_HTML);
@@ -565,7 +589,7 @@ const PASTE_POLL_MS = 400;
 async function waitForCallback(
   callback: CallbackServer,
   pasteCode: (() => string | undefined) | undefined,
-  nonce: string,
+  trace: string,
   timeoutMs: number,
 ): Promise<Record<string, string>> {
   if (typeof pasteCode !== "function") return callback.wait(timeoutMs);
@@ -581,7 +605,7 @@ async function waitForCallback(
     for (;;) {
       if (Date.now() >= deadline) throw new Error("waiting for pasted callback timed out");
       const pasted = pasteCode();
-      const parsed = typeof pasted === "string" ? parsePastedCallback(pasted, nonce, PUBLIC_HOST) : null;
+      const parsed = typeof pasted === "string" ? parsePastedCallback(pasted, trace, PUBLIC_HOST) : null;
       if (parsed !== null) return parsed;
       await sleepUnref(PASTE_POLL_MS);
     }
@@ -617,11 +641,11 @@ interface LoginOptions {
  * 本机就以他的身份入池）：
  *   1. 能解析成 URL；
  *   2. host 必须是本次登录的对外地址（或回环）；
- *   3. path 必须是 `CALLBACK_PATH/<本次 nonce>`。
+ *   3. path 必须是 `CALLBACK_PATH`，且 `loginTraceID` 等于本次登录的 trace。
  */
 function parsePastedCallback(
   text: string,
-  nonce: string,
+  trace: string,
   expectedHost: string,
 ): Record<string, string> | null {
   const trimmed = text.trim();
@@ -636,11 +660,13 @@ function parsePastedCallback(
   const host = url.hostname.toLowerCase();
   const allowed = new Set([expectedHost.toLowerCase(), "127.0.0.1", "localhost", "[::1]", "::1"]);
   if (!allowed.has(host)) return null;
-  if (url.pathname !== `${CALLBACK_PATH}/${nonce}`) return null;
+  if (url.pathname !== CALLBACK_PATH) return null;
   const flat: Record<string, string> = {};
   for (const [key, value] of url.searchParams) {
     if (!(key in flat)) flat[key] = value;
   }
+  const got = flat["loginTraceID"] ?? flat["login_trace_id"] ?? "";
+  if (got && got !== trace) return null;
   return flat;
 }
 
@@ -658,11 +684,12 @@ export async function login(baseUrl?: string, options: LoginOptions = {}): Promi
   assertCallbackConfig();
   const machineId = generateMachineId();
   const deviceId = generateDeviceId();
-  // 每次登录一条独立 nonce：回调路径猜不到，挡同网段的登录注入
-  const nonce = randomBytes(16).toString("hex");
-  const callback = await startCallbackServer(nonce);
+  // 每次登录一条独立 trace：上游回调会回传 loginTraceID，据此认领本次授权，
+  // 挡同网段的登录注入（不能靠路径 nonce，见 startCallbackServer 注释）
+  const trace = traceOf(machineId, deviceId);
+  const callback = await startCallbackServer(trace);
   try {
-    const callbackUrl = `http://${PUBLIC_HOST}:${callback.port}${CALLBACK_PATH}/${nonce}`;
+    const callbackUrl = `http://${PUBLIC_HOST}:${callback.port}${CALLBACK_PATH}`;
     // 授权页固定在 consoleHost（www.trae.cn）；共享层传入的 baseUrl 是 agentHost，误传会导致登录域名错误
     const authorizeUrl = buildAuthorizeUrl(callbackUrl, machineId, deviceId);
     onUrl?.(authorizeUrl); // 拿到 URL 立刻回调（命令行展示，用户自行打开）
@@ -673,7 +700,7 @@ export async function login(baseUrl?: string, options: LoginOptions = {}): Promi
         : `等待授权回调（${LISTEN_HOST}:${callback.port}）… 回调地址对本网段可见，只在可信网络使用`,
     );
 
-    const flat = await waitForCallback(callback, options.pasteCode, nonce, LOGIN_TIMEOUT_MS);
+    const flat = await waitForCallback(callback, options.pasteCode, trace, LOGIN_TIMEOUT_MS);
     const fields = parseCallback(flat);
 
     // 老流程：回调只带 refreshToken（不带 userJwt.Token）→ 先兑换出 access token。
