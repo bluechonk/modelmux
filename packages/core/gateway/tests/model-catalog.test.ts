@@ -30,6 +30,7 @@ import {
   ensureCatalog,
   refreshCatalog,
 } from "../dist/pool/catalog-snapshot.js";
+import { POOL_MODEL_IDS } from "../dist/pool/model-family.js";
 import * as gateway from "../dist/http/server.js";
 import * as paths from "../dist/runtime/paths.js";
 
@@ -92,10 +93,10 @@ describe("统一模型目录快照", () => {
     process.env["MODELMUX_HOME"] = root;
 
     clearChannels();
-    // 一个渠道供一个对外型号；另一个只供家族外的名字（不进池）
+    // 一个渠道供对外型号；另一个只供家族外的名字（不进池）
     setChannel(makeChannel(CID, ["deepseek-v4.1-flash"]));
-    // kimi-k3.1-pro 2026-11-20 放开为多渠道家族模型：qwenworkcn 桩供它（目录里
-    // 另一条 deepseek-v4-flash 非家族名，验证它不进快照）。
+    // qwenworkcn 桩只供家族外写法：deepseek-v4-flash 与已移出家族的 kimi-k3.1-pro
+    // 都不该进快照。
     setChannel(makeChannel("qwenworkcn", ["deepseek-v4-flash", "kimi-k3.1-pro"]));
   });
 
@@ -107,7 +108,7 @@ describe("统一模型目录快照", () => {
 
   it("生成快照：每个对外模型一条（家族外不进池），来源标 registry", () => {
     const catalog = buildCatalog();
-    assert.equal(Object.keys(catalog.models).length, 2, "只有家族表里的模型进对外池");
+    assert.equal(Object.keys(catalog.models).length, POOL_MODEL_IDS.length, "只有家族表里的模型进对外池");
     const entry = catalog.models["deepseek-v4.1-flash"];
     assert.ok(entry);
     assert.equal(entry.id, "deepseek-v4.1-flash");
@@ -141,9 +142,9 @@ describe("统一模型目录快照", () => {
 
   it("来源统计：窗口/输出来自注册表，档位未声明（default）", () => {
     const stats = catalogSourceStats(buildCatalog());
-    assert.ok((stats["registry"] ?? 0) >= 2, "窗口与输出都来自注册表");
+    assert.ok((stats["registry"] ?? 0) >= POOL_MODEL_IDS.length, "窗口与输出都来自注册表");
     // 注册表不承载思考档位，`effort` 恒为 null → 来源标 default
-    assert.ok((stats["default"] ?? 0) >= 2, "档位未声明，来源为 default");
+    assert.ok((stats["default"] ?? 0) >= POOL_MODEL_IDS.length, "档位未声明，来源为 default");
   });
 
   it("/v1/models 读注册表并带 generated_at", async () => {
@@ -161,7 +162,7 @@ describe("统一模型目录快照", () => {
       assert.ok(body.generated_at.length > 0);
       // before 已写注册表（桩登记了供给）→ 读的是文件本身
       assert.equal(body.registry_source, "file");
-      assert.equal(body.data.length, 2);
+      assert.equal(body.data.length, POOL_MODEL_IDS.length);
       assert.equal(body.data[0]?.object, "model");
       assert.equal(body.data[0]?.meta_sources.context_window, "registry");
     } finally {

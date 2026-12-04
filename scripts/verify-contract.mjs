@@ -324,11 +324,13 @@ for (const file of walkSrc(gatewaySrc)) {
 const REGISTRY_FILE = "packages/core/gateway/models.json";
 // `const CANONICAL[^=]*=` 容忍类型注解（`Readonly<Record<…>>`）；解析不出来会让下面的
 // 家族判定全部落空，所以先按条目数守卫 fail-loud —— 校验器自己不许静默失败。
+// 门槛是「至少一条」而不是两条：家族按产品决定收窄到一个模型是合法状态
+// （2026-12 起只剩 deepseek-v4.1-flash），而 0 条只可能是正则脱节。
 const canonicalBlock = /const CANONICAL[^=]*=\s*\{[^}]*\}/.exec(modelFamily)?.[0] ?? "";
 const CANONICAL_OF = {};
 for (const m of canonicalBlock.matchAll(/"([a-z0-9.-]+)":\s*"([a-z0-9.-]+)"/g)) CANONICAL_OF[m[1]] = m[2];
 check(
-  Object.keys(CANONICAL_OF).length >= 2,
+  Object.keys(CANONICAL_OF).length >= 1,
   "model-family.ts: CANONICAL 表解析失败，注册表的家族校验无法执行（正则与源码形态脱节）",
 );
 /** 行 id 到家族规范名；不在家族表内回 null。 */

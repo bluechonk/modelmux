@@ -24,9 +24,9 @@ const CID = "stub";
 
 /** 合成渠道：openai 线型，上游指向测试内嵌的假服务器。 */
 function makeChannel(cid: string, base: string): Channel {
-  // 候选渠道由统一注册表声明（与线上同口径）：三个池型号都供，
+  // 候选渠道由统一注册表声明（与线上同口径）：家族里唯一的池型号，
   // 否则「角色名 → 池模型」的映射没有可用渠道，请求会 400
-  registerChannelSupply(cid, ["deepseek-v4.1-flash", "kimi-k3.1-pro"]);
+  registerChannelSupply(cid, ["deepseek-v4.1-flash"]);
 
   const config: ChannelConfig = {
     cid,
@@ -69,8 +69,8 @@ function makeChannel(cid: string, base: string): Channel {
       resolveConfig: () => ({ baseUrl: base }),
     },
     catalog: {
-      // 三个池模型都供给：角色名映射要真正走通选路，只有一个模型时另两个槽会因「无渠道供给」400
-      exposedIds: () => ["deepseek-v4.1-flash", "kimi-k3.1-pro"],
+      // 家族里的池型号全供：角色名映射要真正走通选路，缺供给时对应槽会 400
+      exposedIds: () => ["deepseek-v4.1-flash"],
       resolveModel: (n: string) => n,
     },
     billing: {

@@ -59,12 +59,12 @@
 | 对外模型 id | 渠道侧等价写法（只用于内部归一） | `owned_by` | 候选渠道（**以渠道目录实时声明为准**，下列为实测示例） |
 |---|---|---|---|
 | `deepseek-v4.1-flash` | `deepseek-flash`（workbuddy 的上游 id） | `deepseek` | traecn、loomy、workbuddy、raccoon、codebuddycn、catpaw（渠道级窗口 600k）—— 上游写法逐渠道不同（如 raccoon 的 `sn-deepseek-v4-1-flash-1017`），catpaw 的渠道级窗口见注册表 `channels.catpaw.contextWindow` |
-| `kimi-k3.1-pro` | `sn-kimi-k3-1-pro`（raccoon 的上游 id） | `moonshot` | codebuddycn、workbuddy、qwenworkcn、raccoon、traecn、catpaw —— 上游写法逐渠道见注册表 `channels` 段 |
 
-**客户端只认这两个名字**：入站解析放行的只有对外公布的裸名（大小写不敏感，可带
+**客户端只认这一个名字**：入站解析放行的只有对外公布的裸名（大小写不敏感，可带
 `modelmux/` 前缀与 `[1m]` 后缀）。渠道侧等价写法（`deepseek-flash`、
 `sn-deepseek-v4-1-flash-1017`）只用于把**渠道目录条目**归到家族，客户端写了照样
-`400` —— 对外一个模型只有一个名字（2026-11-15 产品口径）。
+`400` —— 对外一个模型只有一个名字（2026-11-15 产品口径）。`kimi-k3.1-pro` 按产品决定
+移出家族（2026-12），其注册表条目同步删除，池层候选恒为空。
 
 > 候选渠道 = **渠道目录 `exposedIds()` 现算** ∪ **注册表 `channels` 声明**（兜底，见
 > [MODEL-CATALOG.md](./MODEL-CATALOG.md) §5）：目录是上游能力的实时事实（上游加/下模型、

@@ -447,7 +447,8 @@ describe("4. 单渠道模式也走同一个池", () => {
     assert.equal(status, 200);
   });
 
-  it("家族内但本渠道没有 → 400 unknown_model", async () => {
+  it("已移出家族的模型 → 400 unknown_model", async () => {
+    // kimi-k3.1-pro 2026-12 按产品决定移出家族，与从未进过家族的 glm 同一条 400 路径
     const { status } = await chat(gw, "kimi-k3.1-pro");
     assert.equal(status, 400);
   });

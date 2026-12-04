@@ -36,15 +36,15 @@
 {
   "version": 1,
   "models": {
-    "kimi-k3.1-pro": {
+    "deepseek-v4.1-flash": {
       "contextWindow": 1000000,
-      "maxOutputTokens": 100000,
-      "inputModalities": ["text"],
+      "maxOutputTokens": 128000,
+      "inputModalities": ["text", "image"],
       "effort": {
-        "supportedLevels": ["high", "max"],
-        "defaultLevel": "high"
+        "supportedLevels": ["none", "low", "medium", "high", "xhigh"],
+        "defaultLevel": "low"
       },
-      "multiplier": 0.03,
+      "multiplier": 0.06,
       "_source": "web_search_docs",
       "_updated": "2026-10-28T…"
     }
@@ -61,9 +61,8 @@
 ### 2.1 CLI：`mx model spec <模型名>`
 
 ```bash
-mx model spec kimi-k3.1-pro          # 查全局规格
-mx model spec deepseek-v4.1-flash   # 另一个家族成员
-mx model spec kimi-k3.1-pro --json  # JSON 输出
+mx model spec deepseek-v4.1-flash         # 查全局规格
+mx model spec deepseek-v4.1-flash --json  # JSON 输出
 ```
 
 ### 2.2 手动写入

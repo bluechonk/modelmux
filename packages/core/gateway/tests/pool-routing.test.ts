@@ -116,7 +116,7 @@ describe("3. poolCandidates：跨渠道收集（按账号池剩余额度降序�
     clearChannels();
     setChannel(stubChannel("alpha", ["DeepSeek-V4.1-Flash"]));
     setChannel(stubChannel("beta", ["sn-deepseek-v4-1-flash", "deepseek-v4.1-flash"]));
-    // kimi-k3.1-pro 现为多渠道供给（qwenworkcn 也在册）：桩验证非 deepseek 家族同样收得进候选。
+    // qwenworkcn 桩只供家族外写法：不进候选（家族表是硬边界）
     setChannel(stubChannel("qwenworkcn", ["kimi-k3.1-pro"]));
 
     // 上游 id 由**注册表**逐渠道声明（不再从目录原始写法推）：候选里带的是规范名，
@@ -212,13 +212,13 @@ describe("3. poolCandidates：跨渠道收集（按账号池剩余额度降序�
     clearChannels();
     setChannel(stubChannel("alpha", ["DeepSeek-V4.1-Flash"]));
     setChannel(stubChannel("beta", ["sn-deepseek-v4-1-flash", "deepseek-v4.1-flash"]));
-    // kimi-k3.1-pro 2026-11-20 放开为多渠道家族模型：qwenworkcn 桩供它，池视图应出现。
+    // qwenworkcn 桩供已移出家族的 kimi：不该出现在池视图里
     setChannel(stubChannel("qwenworkcn", ["kimi-k3.1-pro"]));
     const pool = [...POOL_MODELS];
     assert.deepEqual(
       pool,
-      ["deepseek-v4.1-flash", "kimi-k3.1-pro"],
-      "只列有货的 canonical 模型（别名 deepseek-flash 不单独出现）",
+      ["deepseek-v4.1-flash"],
+      "只列有货的 canonical 模型（别名 deepseek-flash 与已移出的 kimi 都不出现）",
     );
   });
 

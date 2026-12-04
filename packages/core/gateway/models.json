@@ -20,22 +20,6 @@
           "contextWindow": 600000
         }
       }
-    },
-    "kimi-k3.1-pro": {
-      "contextWindow": 1000000,
-      "maxOutput": 100000,
-      "inputModalities": [
-        "text",
-        "image"
-      ],
-      "channels": {
-        "codebuddycn": "kimi-k3.1-pro",
-        "workbuddy": "kimi-k3.1-pro",
-        "qwenworkcn": "kimi-k3.1-pro",
-        "raccoon": "sn-kimi-k3-1-pro",
-        "traecn": "kimi-k3.1-pro",
-        "catpaw": "kimi-k3.1-pro"
-      }
     }
   }
 }

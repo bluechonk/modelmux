@@ -45,8 +45,8 @@ describe("统一模型注册表", () => {
     const { registry, source, error } = loadModelRegistry();
     assert.equal(source, "builtin");
     assert.equal(error, undefined);
-    // 随包默认表必须含家族三型号
-    for (const id of ["deepseek-v4.1-flash", "kimi-k3.1-pro"]) {
+    // 随包默认表必须含家族全部型号
+    for (const id of ["deepseek-v4.1-flash"]) {
       assert.ok(registry.models[id], `缺 ${id}`);
     }
   });
@@ -55,20 +55,20 @@ describe("统一模型注册表", () => {
     writeRegistry({
       version: 1,
       models: {
-        "kimi-k3.1-pro": {
+        "deepseek-v4.1-flash": {
           contextWindow: 1000000,
           maxOutput: 100000,
           inputModalities: ["text"],
-          channels: { qwenworkcn: "kimi-k3.1-pro" },
+          channels: { qwenworkcn: "deepseek-v4.1-flash" },
         },
       },
     });
     const { registry, source } = loadModelRegistry();
     assert.equal(source, "file");
-    assert.equal(registry.models["kimi-k3.1-pro"]?.contextWindow, 1_000_000);
-    assert.equal(registry.models["kimi-k3.1-pro"]?.maxOutput, 100_000);
+    assert.equal(registry.models["deepseek-v4.1-flash"]?.contextWindow, 1_000_000);
+    assert.equal(registry.models["deepseek-v4.1-flash"]?.maxOutput, 100_000);
     // 只登记了一个型号时，池里就只有它
-    assert.deepEqual(registryModelIds(), ["kimi-k3.1-pro"]);
+    assert.deepEqual(registryModelIds(), ["deepseek-v4.1-flash"]);
   });
 
   it("上游 id 映射逐渠道独立（同一模型在不同渠道叫不同名字）", () => {
@@ -98,15 +98,15 @@ describe("统一模型注册表", () => {
     writeRegistry({
       version: 1,
       models: {
-        "kimi-k3.1-pro": {
+        "deepseek-v4.1-flash": {
           contextWindow: 1000000,
           maxOutput: 100000,
           inputModalities: ["text"],
-          channels: { qwenworkcn: "kimi-k3.1-pro" },
+          channels: { qwenworkcn: "deepseek-v4.1-flash" },
         },
       },
     });
-    assert.deepEqual(providersOf("kimi-k3.1-pro"), ["qwenworkcn"]);
+    assert.deepEqual(providersOf("deepseek-v4.1-flash"), ["qwenworkcn"]);
     assert.deepEqual(providersOf("glm-5.3-flash"), [], "glm 已移出对外家族");
   });
 
@@ -115,11 +115,11 @@ describe("统一模型注册表", () => {
     writeRegistry({
       version: 1,
       models: {
-        "kimi-k3.1-pro": {
+        "deepseek-v4.1-flash": {
           contextWindow: 1000000,
           maxOutput: 0,
           inputModalities: ["text"],
-          channels: { qwenworkcn: "kimi-k3.1-pro" },
+          channels: { qwenworkcn: "deepseek-v4.1-flash" },
         },
       },
     });
@@ -131,7 +131,7 @@ describe("统一模型注册表", () => {
     writeRegistry({
       version: 1,
       models: {
-        "kimi-k3.1-pro": {
+        "deepseek-v4.1-flash": {
           contextWindow: 1000000,
           maxOutput: 32000,
           inputModalities: ["text"],
@@ -170,11 +170,11 @@ describe("统一模型注册表", () => {
   });
 
   it("随包默认表本身可被正常解析（构建产物没被改坏）", () => {
-    // 直接读仓库里的随包表，确认它是合法 JSON 且三型号齐全
+    // 直接读仓库里的随包表，确认它是合法 JSON 且家族型号齐全
     const bundled = JSON.parse(
       readFileSync(new URL("../models.json", import.meta.url), "utf8"),
     ) as { models: Record<string, unknown> };
-    for (const id of ["deepseek-v4.1-flash", "kimi-k3.1-pro"]) {
+    for (const id of ["deepseek-v4.1-flash"]) {
       assert.ok(bundled.models[id], `随包表缺 ${id}`);
     }
   });

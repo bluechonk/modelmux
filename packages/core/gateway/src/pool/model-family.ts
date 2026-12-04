@@ -4,19 +4,18 @@
  * 渠道归属由网关按「账号池剩余额度」自动选择（见 `pool-targets.ts` / `http/chat/route.ts`）。
  * 本表是共享层唯一允许出现模型名的地方（`scripts/verify-contract.mjs` 强制）。
  *
- * **对外只有下面这两个名字**：渠道目录里的上游写法（如 workbuddy 的 `deepseek-flash`）只在
+ * **对外只有下面这一个名字**：渠道目录里的上游写法（如 workbuddy 的 `deepseek-flash`）只在
  * 内部归一用，客户端写了照样 400（2026-11-15 产品口径）。`qwen3.8-flash`（千问办公档位名）
  * 已移出对外家族 —— 上游目录 2026-11 起扩到具体型号档，档位名失去存在意义；
- * `kimi-k3.1-pro` 为多渠道供给的具体型号（六家渠道在册）。
+ * `kimi-k3.1-pro` 按产品决定移出（高价档，不再对外出售，2026-12）。
  */
 
 /** 对外暴露的模型 id（顺序即 `/v1/models` 与控制台的展示顺序）。 */
-export const POOL_MODEL_IDS = ["deepseek-v4.1-flash", "kimi-k3.1-pro"] as const;
+export const POOL_MODEL_IDS = ["deepseek-v4.1-flash"] as const;
 
 /** 对外 id → 规范名。 */
 const CANONICAL: Readonly<Record<string, string>> = {
   "deepseek-v4.1-flash": "deepseek-v4.1-flash",
-  "kimi-k3.1-pro": "kimi-k3.1-pro",
 };
 
 /**
@@ -25,8 +24,7 @@ const CANONICAL: Readonly<Record<string, string>> = {
  * 为什么与 `CANONICAL` 分开：`canonicalOf` 两条路共用（客户端请求 + 渠道目录条目），
  * 而收口只针对前者（见 `isClientModelId`）。目录里的上游名（workbuddy 写
  * `deepseek-flash`）必须照旧能归到家族，否则它会从候选里消失。
- * `kimi-k3-1`（codebuddycn / workbuddy 目录里的**另一个**条目）不在这里：它与
- * `kimi-k3.1-pro` 是上游目录里并存的两个条目，归并会让候选出现重复映射。
+ * `kimi-k3-1` 一类的非家族条目不进任何一张表：家族外的型号一律不参与候选。
  */
 const UPSTREAM_ALIASES: Readonly<Record<string, string>> = {
   "deepseek-flash": "deepseek-v4.1-flash",
@@ -35,7 +33,6 @@ const UPSTREAM_ALIASES: Readonly<Record<string, string>> = {
 /** canonical → `/v1/models` 里的 `owned_by`（厂商标识，展示用）。 */
 const MODEL_OWNER: Readonly<Record<string, string>> = {
   "deepseek-v4.1-flash": "deepseek",
-  "kimi-k3.1-pro": "moonshot",
 };
 
 /**
@@ -45,8 +42,8 @@ const MODEL_OWNER: Readonly<Record<string, string>> = {
  * 斜杠与点号，且整组拒收），`labelOverride` 只改菜单显示名、**不进请求体** ——
  * 没有这层映射时三个槽只能落到「第一个池模型」（2026-11-08 实测）。固定表而非按槽位
  * 下标取 `models[n]`：后者让实际模型随 `/v1/models` 展示顺序漂移。
- * 三槽全落 deepseek：最低倍率的多渠道强档模型；kimi-k3.1-pro 是高价档（×2.4 级），
- * 不适合 haiku 槽。契约见 docs/CONTRACT-TS.md §4.1.1。
+ * 三槽全落 deepseek：家族里唯一的模型，也是最低倍率的多渠道强档。
+ * 契约见 docs/CONTRACT-TS.md §4.1.1。
  */
 export const DESKTOP_ROLE_MODELS: ReadonlyArray<readonly [roleId: string, model: string]> = [
   ["claude-sonnet-4-5", "deepseek-v4.1-flash"],
@@ -74,13 +71,11 @@ function lookup<T>(table: Readonly<Record<string, T>>, key: string): T | undefin
 }
 
 /**
- * 偏好功能覆盖的模型族（canonical 集合）：两家都多渠道供给，偏好有意义。模型名的唯一
- * 落点在家族表（verify-contract 校验共享层不得另行硬编码）。
+ * 偏好功能覆盖的模型族（canonical 集合）：多渠道供给的模型才有偏好意义。家族里
+ * 只剩 deepseek-v4.1-flash，它由七家在册渠道供给，偏好仍成立。模型名的唯一落点在
+ * 家族表（verify-contract 校验共享层不得另行硬编码）。
  */
-export const PREFS_CANONICALS: readonly string[] = [
-  "deepseek-v4.1-flash",
-  "kimi-k3.1-pro",
-];
+export const PREFS_CANONICALS: readonly string[] = ["deepseek-v4.1-flash"];
 
 /**
  * 单渠道供给收窄表（canonical → 指定渠道；产品决策）。收窄模型只从指定渠道出，
