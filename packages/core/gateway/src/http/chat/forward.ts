@@ -13,6 +13,7 @@ import type { ServerResponse } from "node:http";
 
 import { type Channel, type StreamTranslator } from "../../runtime/channel.js";
 import { noteFailure } from "../../pool/pool-usage.js";
+import { QUOTA_EXHAUSTED_CODE } from "../../pool/account-rotate.js";
 import { noteFirstByte, noteFirstFrame, noteLastFrame, noteRequestError, noteUsage } from "../../runtime/log-store.js";
 import { inChannel, isCustomWire } from "./channel.js";
 import { isContextLengthExceeded, writeJson, writeProtocolError } from "./errors.js";
@@ -264,6 +265,15 @@ export async function relayUpstream(
   );
   // 零产出且一字节未写：交回尝试层换下一条候选（此时客户端什么都没收到，换得干净）
   if (relayed.produced === 0 && !res.headersSent && !relayed.disconnected) {
+    // 吞掉过额度错误帧 → 上游确实说了话（「这个号打不动了」），只是没交付给客户端。
+    // 复用 `retry` 而不是 `empty-stream`：前者语义就是「换候选」，且尝试层会据此
+    // 走换号路径；空流那条则可能只是上游抽风。账号冷却已在 `noteStreamError` 里做。
+    if (relayed.swallowed > 0) {
+      return {
+        kind: "retry",
+        error: { status: 429, code: QUOTA_EXHAUSTED_CODE, message: "upstream reported quota exhaustion before emitting any content" },
+      };
+    }
     return { kind: "empty-stream", reason: "upstream returned an empty stream" };
   }
   return { kind: "done" };
