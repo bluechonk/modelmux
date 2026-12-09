@@ -507,7 +507,9 @@ export async function status(
   // 守护进程是否在跑旧代码（改完 build 没 restart）—— 见 stale-build.ts 的事故说明
   // 判定要对准**真正在跑的那个网关**的 pid 文件（仓库级 vs 渠道级，见 runningScopeOf）
   const running = runningScopeOf(scope, health);
-  const stale = gatewayUp ? detectStaleBuild(running.pidPath()) : { stale: false, buildMs: null, pidMs: null };
+  const stale = gatewayUp
+    ? detectStaleBuild(running.pidPath(), undefined, pidAlive)
+    : { stale: false, buildMs: null, pidMs: null };
 
   // 签到（**只看本地台账，不发网络请求**）：status 也能一眼看到"今天签了几个"。
   // 为什么不查上游：status 是高频诊断命令，让它去打所有渠道的上游端点不合适。
@@ -548,6 +550,10 @@ export async function status(
     log: resolveLogPath({ kind: "system" }) ?? scope.logPath(),
     log_dir: logsRoot(),
     stale_build: stale.stale,
+    // pid 文件里的进程已不存在（崩溃残留 / 被外部结束 / 端口被桌面版接管）：
+    // 此时 stale_build 恒 false，但「代码是否生效」其实无从判定 —— 单独给字段，
+    // 免得调用方把 false 读成「一切正常」。
+    ...(stale.pidGone ? { pid_gone: true } : {}),
   };
 
   if (options.json) {
@@ -592,7 +598,7 @@ export async function status(
   }
   // 不再提示「未登录渠道去 mx login」：谁没登录在控制台账号池里一眼可见，
   // 没登录就是用户没号或不想走这个渠道，不需要每次 status 都催一遍
-  if (stale.stale) lines.push(staleBuildHint(stale));
+  if (stale.stale || stale.pidGone) lines.push(staleBuildHint(stale));
   const message = consoleState?.["message"];
   if (typeof message === "string" && message) lines.push(field("提示", message));
   // 一行一个字段：挤成一行在窄终端里会被折断成难读的形状
