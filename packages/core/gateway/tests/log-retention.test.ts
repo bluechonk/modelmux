@@ -11,11 +11,23 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { appendGateway, appendSystem, localDate } from "../dist/runtime/log-store.js";
 
 const HOME = mkdtempSync(join(tmpdir(), "modelmux-prune-"));
 process.env["MODELMUX_HOME"] = HOME;
+
+/**
+ * `dist/` 里某个模块的绝对路径。
+ *
+ * 必须由本文件的 URL 推导，**不能用 `process.cwd()`**：`npm test` 从仓库根跑、
+ * 单独跑又可能在包目录，cwd 会变；按 URL 推导则两种情形都对（本文件固定在
+ * `<gateway>/tests/`，`dist` 就在隔壁）。
+ */
+function distModulePath(file: string): string {
+  return fileURLToPath(new URL(`../dist/runtime/${file}`, import.meta.url));
+}
 
 function dayOffsetDir(base: string, offsetDays: number): string {
   const d = new Date();
@@ -66,7 +78,7 @@ describe("保留期清理（当日首次写入触发）", () => {
     ].join("\n");
     const tmp = join(HOME, "retention-probe.mjs");
     writeFileSync(tmp, script, "utf8");
-    const out = execFileSync(process.execPath, [tmp, join(process.cwd(), "dist", "runtime", "log-store.js")], {
+    const out = execFileSync(process.execPath, [tmp, distModulePath("log-store.js")], {
       encoding: "utf8",
     });
     assert.match(out, /KEPT/, "MODELMUX_LOG_RETENTION_DAYS=365 时 40 天前的系统日志必须保留");

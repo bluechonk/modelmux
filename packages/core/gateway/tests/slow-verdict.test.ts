@@ -12,6 +12,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   SLOW_MIN_COMPLETION,
@@ -159,7 +160,9 @@ describe("阈值环境变量覆盖（子进程验证模块加载期读取）", (
     writeFileSync(file, script, "utf8");
     const out = execFileSync(
       process.execPath,
-      [file, join(process.cwd(), "dist", "runtime", "log-store.js")],
+      // 路径由本文件 URL 推导，不依赖 cwd：`npm test` 从仓库根跑、单独跑在包目录，
+      // 用 `process.cwd()` 拼 `dist/...` 会在一半场景下指错文件。
+      [file, fileURLToPath(new URL("../dist/runtime/log-store.js", import.meta.url))],
       { encoding: "utf8", env: { ...process.env, MODELMUX_SLOW_TPS: "200" } },
     );
     assert.match(out, /SLOW/, "阈值调高到 200 后 40 t/s 必须判速率慢");
