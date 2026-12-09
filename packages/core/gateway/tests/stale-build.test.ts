@@ -75,6 +75,42 @@ describe("陈旧构建检测", () => {
     assert.equal(r.buildMs, null);
   });
 
+  it("pid 文件里的进程已不存在 → 标 pidGone，不拿幽灵 PID 下结论", () => {
+    // 事故现场：桌面版 exe 占着 4412，pid 文件记的是早已退出的 CLI 进程。
+    // 不校验存活的话这里会因「构建晚于 pid 文件」报 stale，或者反过来报「正常」，
+    // 两种都是基于幽灵进程的假结论。
+    const { root, pid } = scaffold("pid-gone", T0 + 60_000, T0);
+    const r = detectStaleBuild(pid, root, () => false);
+    assert.equal(r.pidGone, true, "必须报出 pid 已失效");
+    assert.equal(r.stale, false, "没有进程可谈「跑旧代码」");
+    assert.match(staleBuildHint(r), /已不存在|管不到/, "提示要说清 restart 管不到它");
+  });
+
+  it("pid 存活时行为不变（存活判据不影响正常结论）", () => {
+    const { root, pid } = scaffold("pid-alive", T0 + 60_000, T0);
+    const r = detectStaleBuild(pid, root, () => true);
+    assert.equal(r.pidGone, undefined);
+    assert.equal(r.stale, true, "存活且构建更新 → 照常报旧代码");
+  });
+
+  it("找不到构建产物时仍报 pidGone（存活检查不依赖构建探测）", () => {
+    // 打包环境 / 工作区根判不出时 newestBuildMs 返回 null。若把存活检查放在
+    // 「buildMs === null 早返回」之后，pid 失效就永远报不出来 —— 而那正是最需要
+    // 它的场景（pid 是孤儿、端口另有其主，构建探测也可能失败）。
+    const { pid } = scaffold("pid-gone-no-build", T0 + 60_000, T0);
+    // 起点换成**完全隔离**的空目录：既无 workspaces 祖先、也没有 dist 可扫，
+    // 构建探测必然落空（用 root 的话 scaffold 建出的 dist 会被扫到）。
+    const empty = mkdtempSync(join(tmpdir(), "modelmux-no-build-"));
+    try {
+      const r = detectStaleBuild(pid, empty, () => false);
+      assert.equal(r.buildMs, null, "构建探测必须真的落空，否则这条测不到早返回路径");
+      assert.equal(r.pidGone, true, "构建探测失败也必须报出 pid 已失效");
+      assert.equal(r.stale, false);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
   it("工作区根判据只认 workspaces 字段（不再要求 `-bridge` 条目）", () => {
     // 本仓库布局早已是 packages/* + channels/*；旧判据在此**永远失败**
     // （实测 `paths <cid>` 一直报「未找到工作区根」）。
