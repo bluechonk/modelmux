@@ -348,12 +348,16 @@ export interface RelayOptions {
     writeError?(code: string, message: string): void;
   };
   /**
-   * 每写一帧回调一次（**只观测，不改帧**）。
+   * 每写一帧回调一次（观测 + 可否决）。
    *
    * 用途是流内业务错误的逐帧记账：openai 线型的帧在本函数内部流转，
    * 调用方看不到，只能由这里递出去（见 `http/chat/stream.ts`）。
+   *
+   * 返回 `false` = **不要写这一帧**（计入 `swallowed`）。只给「额度耗尽且尚未产出
+   * 任何内容」用：那种错误换下一条候选还能救，把原文写给客户端只会中断 Agent。
+   * 返回 `void` / `true` 表示照常写出。
    */
-  onFrame?: (frame: Buffer | string) => void;
+  onFrame?: (frame: Buffer | string) => boolean | void;
   /**
    * **惰性写响应头**：第一次真正要往客户端写东西之前调用（幂等，由调用方保证）。
    *
@@ -368,10 +372,12 @@ export interface RelayOptions {
  * `relay` 的结果。
  *
  * `produced` = 实际交付给客户端的帧数（0 = 上游 200 但零帧）；
+ * `swallowed` = 被 `onFrame` 否决、**没写给客户端**的帧数（额度错误换号用）；
  * `disconnected` = 客户端已断开（那种情况没有收件人，上层不该再换候选去喂它）。
  */
 export interface RelayResult {
   produced: number;
+  swallowed: number;
   disconnected: boolean;
 }
 
@@ -402,6 +408,8 @@ export async function relay(
    * 流式路径此前漏了。`prefix` 帧也算产出：它们确属本次响应。
    */
   let produced = 0;
+  /** 被 `onFrame` 否决、没写给客户端的帧数（额度错误换号，见 `RelayOptions.onFrame`）。 */
+  let swallowed = 0;
 
   /**
    * 客户端是否已断开（本函数内累计判定，读循环每轮检查）。
@@ -470,8 +478,8 @@ export async function relay(
     for (const frame of opts.prefix ?? []) {
       for (const outFrame of dsml ? dsml.push(frame) : [frame]) {
         noteFrameUsage(out, outFrame);
-        opts.onFrame?.(outFrame);
-        writeOut(outFrame);
+        if (opts.onFrame?.(outFrame) === false) swallowed += 1;
+        else writeOut(outFrame);
       }
     }
 
@@ -489,7 +497,7 @@ export async function relay(
         opts.ensureHead?.(); // 非 SSE 正文也是「往客户端写东西」：先落头
       emitNonSseBody(Buffer.concat(chunks).toString("utf8"), sink, out);
         produced += 1; // 非 SSE 正文同样是一次交付（不算空流）
-        return { produced, disconnected };
+        return { produced, swallowed, disconnected };
       }
       for (;;) {
         // 客户端已断开就别再读上游了（照常计费，且没有收件人）；有积压时等排空
@@ -500,16 +508,16 @@ export async function relay(
         if (capture) capture.push(Buffer.from(value));
         for (const outFrame of dsml.push(value)) {
           noteFrameUsage(out, outFrame);
-          opts.onFrame?.(outFrame);
-          writeOut(outFrame);
+          if (opts.onFrame?.(outFrame) === false) swallowed += 1;
+          else writeOut(outFrame);
         }
       }
       for (const outFrame of dsml.finish()) {
         noteFrameUsage(out, outFrame);
-        opts.onFrame?.(outFrame);
-        writeOut(outFrame);
+        if (opts.onFrame?.(outFrame) === false) swallowed += 1;
+        else writeOut(outFrame);
       }
-      return { produced, disconnected };
+      return { produced, swallowed, disconnected };
     }
 
     if (!isSse) {
@@ -527,7 +535,7 @@ export async function relay(
       opts.ensureHead?.(); // 非 SSE 正文也是「往客户端写东西」：先落头
       emitNonSseBody(Buffer.concat(chunks).toString("utf8"), sink, out);
       produced += 1; // 非 SSE 正文同样是一次交付（不算空流）
-      return { produced, disconnected };
+      return { produced, swallowed, disconnected };
     }
 
     let buffer = "";
@@ -555,8 +563,8 @@ export async function relay(
         if (processed !== null) {
           const frame = processed.replace(/\r+$/, "");
           noteFrameUsage(out, frame);
-          opts.onFrame?.(frame);
-          writeOut(`${frame}\n\n`);
+          if (opts.onFrame?.(frame) === false) swallowed += 1;
+          else writeOut(`${frame}\n\n`);
         }
       }
     }
@@ -566,8 +574,8 @@ export async function relay(
         const processed = processEvent(buffer);
         if (processed !== null) {
           noteFrameUsage(out, processed);
-          opts.onFrame?.(processed);
-          writeOut(processed);
+          if (opts.onFrame?.(processed) === false) swallowed += 1;
+          else writeOut(processed);
         }
       }
     }
@@ -592,7 +600,7 @@ export async function relay(
     if (!sink && !propagateFailure && (produced > 0 || out.headersSent || disconnected)) out.end();
   }
   // 客户端中途断开同样要报给上层：它据此不再换候选（没有收件人）
-  return { produced, disconnected: disconnected || clientGone };
+  return { produced, swallowed, disconnected: disconnected || clientGone };
 }
 
 /**

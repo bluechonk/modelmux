@@ -114,12 +114,12 @@ export function coolAccountOnQuotaSignal(
   code: string,
   message: string,
   freeModel = false,
-): void {
+): "usage_limit" | "balance" | "rate_limit" | null {
   // 业务码本身也要喂给判据：渠道按报文认码（traecn 靠报文含 `1005`/`4008`），
   // 只给 message 时码在 `error.code` 里、报文是兜底文案 —— 归类必然落空。
   const haystack = code === "" || message.includes(code) ? message : `${code} ${message}`;
   const signal = inChannel(channel, () => channel.upstream.quotaSignal?.(200, haystack) ?? null);
-  if (signal === null) return;
+  if (signal === null) return null;
   // 免费（×0）模型不吃额度：既不受账号冷却限制，也不该**触发**冷却
   // （与 `attempt.ts::isFreePoolModel` 的既有铁律同口径 —— 实测 loomy 烧光后
   // 连倍率 0 的模型都被一起锁死）
@@ -127,7 +127,7 @@ export function coolAccountOnQuotaSignal(
     logger(
       `upstream business error on a free model (channel ${cid ?? "?"}): code=${code}, account left untouched`,
     );
-    return;
+    return null;
   }
   // 频率/速率超限：上游只说「等会儿再试」、没给时长。**账号级冷却挡不住它** ——
   // 生效凭据照样被使用，其他账号的额度又让渠道保持高优先级，同一个被限流的账号
@@ -139,7 +139,7 @@ export function coolAccountOnQuotaSignal(
     logger(
       `upstream rate limit (channel ${cid ?? "?"}): code=${code}, cooling channel for ${FAIL_COOLDOWN_MS / 1000}s`,
     );
-    return;
+    return "rate_limit";
   }
   const snippet = message.replace(/\s+/g, " ").trim().slice(0, 200);
   // 显式传 cid 并包渠道上下文：`channelDir` 在仓库级多渠道路由下不接受「靠上下文猜」
@@ -153,6 +153,7 @@ export function coolAccountOnQuotaSignal(
   logger(
     `upstream business error (channel ${cid ?? "?"}): code=${code}, cooling account until ${new Date(untilMs).toISOString()}`,
   );
+  return signal;
 }
 
 /**
@@ -164,9 +165,15 @@ export function coolAccountOnQuotaSignal(
  * 客户端每次只看到一句上游原文（实测 qodercn glm-5.3-flash 的 `code=112`
  * 额度错误：body 里带 `pricingUrl` 引导充值）。
  *
- * 只做两件事，都**不重试**（响应头早已发出，换候选会变成两个响应）：
+ * 做三件事：
  * 1. 把这次请求记成失败（`noteRequestError`）—— 日志与 Web 控制台据此显示真实结果；
- * 2. 额度类业务错误冷却账号（`coolAccountOnQuotaSignal`），下次请求自然换一家。
+ * 2. 额度类业务错误冷却账号（`coolAccountOnQuotaSignal`），下次请求自然换一家；
+ * 3. **零产出时的额度错误可被吞掉**：返回 `false` 让调用方别把这一帧写给客户端。
+ *
+ * 为什么第 3 条存在：额度耗尽常以「HTTP 200 + 流内错误帧」到达，此时响应头已发，
+ * 单看这一点像是只能如实告知。但只要**上游还没吐过任何内容帧**，客户端其实什么都
+ * 没收到 —— 把错误帧吞掉、交回上层换下一条候选，就能做到切号对用户完全透明
+ * （账号池存在的意义）。已经吐过内容再遇额度错误是 SSE 的硬限制，只能如实告知。
  */
 function noteStreamError(
   res: ServerResponse,
@@ -175,23 +182,32 @@ function noteStreamError(
   logger: (m: string) => void,
   frame: Buffer | string,
   freeModel: boolean,
-): void {
+  /** 到目前为止是否已经向客户端交付过内容（含探测层前缀帧）。 */
+  hasProduced: boolean,
+): boolean {
   try {
     const errObj = sseStream.errorFrameOf(frame);
-    if (errObj === null) return;
+    if (errObj === null) return true;
     const rawCode = errObj["code"];
     // 数值码（qodercn 的 `112`）原样保留成字符串 —— 日志与冷却原因都要能看出真码
     const code = typeof rawCode === "string" ? rawCode : String(rawCode ?? "upstream_error");
     const message = typeof errObj["message"] === "string" ? errObj["message"] : "";
     noteRequestError(res, code, message);
-    coolAccountOnQuotaSignal(channel, cid, logger, code, message, freeModel);
+    const signal = coolAccountOnQuotaSignal(channel, cid, logger, code, message, freeModel);
     // 账本补一笔失败：attempt 层在上游**收下请求**（HTTP 200）时就记过 `ok` ——
     // 那只是「连上了」。不补的话可靠性系数会被这类业务失败反向抬高。
     // `cooldownMs=0`：只记账，不触发渠道冷却（账号该冷却的上面已经冷却了）。
     if (cid !== undefined) noteFailure(cid, undefined, 0);
+    // 额度类（余额/用量上限）且一个内容帧都没出 → 吞掉，交给上层换候选。
+    // 频率限流不算：它不是「这个号打不动了」，换号也可能立刻再撞，且它通常有
+    // 重试语义（渠道级短冷却由 coolAccountOnQuotaSignal 负责），交给上层重试反而
+    // 会把「等一会儿就好」放大成「整池都试一遍」。
+    const quotaLike = signal === "balance" || signal === "usage_limit";
+    return !(quotaLike && !hasProduced);
   } catch (err) {
     // 记账失败不能打断数据通路（磁盘满 / 渠道判据有 bug 时，客户端看到的应是正常流）
     logger(`stream error accounting failed (channel ${cid ?? "?"}): ${String(err)}`);
+    return true;
   }
 }
 
@@ -281,7 +297,7 @@ export async function relayStream(
    * 上游 200 却零产出的候选能在写头前被换掉 —— 写了头就是两个响应了。
    */
   ensureHead?: () => void,
-): Promise<{ produced: number; disconnected: boolean }> {
+): Promise<{ produced: number; swallowed: number; disconnected: boolean }> {
   if (!isCustomWire(channel)) {
     // openai 线型的流中途错误也必须以 SSE 错误帧收尾 —— 与下方 custom 分支同一套
     // 分类（断连 / 超时 / 其他）。放任重抛会穿到 server.ts 顶层：headers 已发时只能
@@ -289,6 +305,8 @@ export async function relayStream(
     const sink = sinkOf(res);
     /** 探测期已消费的帧也算产出（`initialContent` / `pendingFrames`）。 */
     let produced = initialContent || pendingFrames.length > 0 ? 1 : 0;
+    /** 被吞掉、未写给客户端的帧数（额度错误换号用）。 */
+    let swallowed = 0;
     let disconnected = false;
     try {
       const relayed = await sseStream.relay(res, upstreamBody, contentType, cid, {
@@ -298,11 +316,14 @@ export async function relayStream(
         prefix: pendingFrames,
         // 入站协议在场：帧交编码器转译（anthropic / responses 事件族）
         ...(sink ? { sink } : {}),
-        // 帧在本函数内部流转，逐帧记账只能由它递出来
-        onFrame: (frame) => noteStreamError(res, channel, cid, logger, frame, freeModel),
+        // 帧在本函数内部流转，逐帧记账只能由它递出来。
+        // 传 `produced > 0`：已经吐过内容时额度错误不能吞（客户端拿到的半截流
+        // 需要一个收尾，吞掉只会让它等到超时）。
+        onFrame: (frame) => noteStreamError(res, channel, cid, logger, frame, freeModel, produced > 0),
         ...(ensureHead ? { ensureHead } : {}),
       });
       produced = Math.max(produced, relayed.produced);
+      swallowed = relayed.swallowed;
       disconnected = relayed.disconnected;
     } catch (err) {
       relayError(res, logger, err, cid, ensureHead);
@@ -319,22 +340,28 @@ export async function relayStream(
       if (wrapUp) sink?.finish();
       if (sink && !res.writableEnded && wrapUp) res.end();
     }
-    return { produced, disconnected };
+    return { produced, swallowed, disconnected };
   }
 
   // custom 线型不走上面的过滤器，探测层帧仍按老路直接写出（有编码器则转译）
   const sink = sinkOf(res);
-  /** 逐帧记账：业务错误帧（排队 / 额度 / 认证）不能吞得无声无息。 */
-  const accountFrame = (frame: Buffer | string): void => {
-    noteStreamError(res, channel, cid, logger, frame, freeModel);
-  };
+  /**
+   * 逐帧记账：业务错误帧（排队 / 额度 / 认证）不能吞得无声无息。
+   *
+   * 返回 `false` = 这一帧别写（零产出时的额度耗尽，见 `noteStreamError`）。
+   */
+  let customProduced = initialContent || pendingFrames.length > 0 ? 1 : 0;
+  /** 被吞掉、未写给客户端的帧数（额度错误换号用）。 */
+  let customSwallowed = 0;
+  const accountFrame = (frame: Buffer | string): boolean =>
+    noteStreamError(res, channel, cid, logger, frame, freeModel, customProduced > 0);
   /**
    * 交付计数 + 惰性写头：**所有**往客户端写出的路径都必须走这里（含心跳）。
    *
    * 计数是上层「零产出就换候选」的唯一依据 —— 漏记一条写出路径，就会把已经写了头
    * 的响应误判成还能重试（换渠道变成两个响应）。
    */
-  let produced = initialContent || pendingFrames.length > 0 ? 1 : 0;
+  let produced = customProduced;
   const deliver = (frame: Buffer | string): void => {
     ensureHead?.();
     produced += 1;
@@ -342,8 +369,8 @@ export async function relayStream(
     else res.write(frame);
   };
   for (const frame of pendingFrames) {
-    accountFrame(frame);
-    deliver(frame);
+    if (accountFrame(frame)) deliver(frame);
+    else customSwallowed += 1;
   }
 
   const { upstream } = channel;
@@ -400,9 +427,9 @@ export async function relayStream(
         noteLastFrame(res);
         const buf = asBuffer(frame);
         sseStream.noteFrameUsage(res, buf);
-        accountFrame(buf);
         // 入站协议在场：帧交编码器转译（anthropic / responses 事件族）
-        deliver(buf);
+        if (accountFrame(buf)) deliver(buf);
+        else customSwallowed += 1;
       }
       // 终止标记已随 feed() 发出（含 finish_reason + [DONE]）：立即停读上游，别等 TCP 关闭
       if (translator.isDone?.()) break;
@@ -410,8 +437,8 @@ export async function relayStream(
     for (const frame of translator.finish()) {
       const buf = asBuffer(frame);
       sseStream.noteFrameUsage(res, buf);
-      accountFrame(buf);
-      deliver(buf);
+      if (accountFrame(buf)) deliver(buf);
+      else customSwallowed += 1;
     }
   } catch (err) {
     relayError(res, logger, err, cid, ensureHead);
@@ -433,7 +460,7 @@ export async function relayStream(
     await reader.cancel().catch(() => {});
     if (wrapUp && !res.writableEnded) res.end();
   }
-  return { produced, disconnected: errored };
+  return { produced, swallowed: customSwallowed, disconnected: errored };
 }
 
 /**
