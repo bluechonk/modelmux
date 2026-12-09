@@ -356,8 +356,12 @@ export interface RelayOptions {
    * 返回 `false` = **不要写这一帧**（计入 `swallowed`）。只给「额度耗尽且尚未产出
    * 任何内容」用：那种错误换下一条候选还能救，把原文写给客户端只会中断 Agent。
    * 返回 `void` / `true` 表示照常写出。
+   *
+   * 第二参 `writtenSoFar` 是**调用这一刻**已经写给客户端的帧数（不含本帧）。调用方
+   * 必须用它判断「此前是否已交付过内容」—— 闭包里读外层变量只能拿到调用前的快照，
+   * 会把「先吐内容、后报额度」误判成零产出。
    */
-  onFrame?: (frame: Buffer | string) => boolean | void;
+  onFrame?: (frame: Buffer | string, writtenSoFar: number) => boolean | void;
   /**
    * **惰性写响应头**：第一次真正要往客户端写东西之前调用（幂等，由调用方保证）。
    *
@@ -478,7 +482,7 @@ export async function relay(
     for (const frame of opts.prefix ?? []) {
       for (const outFrame of dsml ? dsml.push(frame) : [frame]) {
         noteFrameUsage(out, outFrame);
-        if (opts.onFrame?.(outFrame) === false) swallowed += 1;
+        if (opts.onFrame?.(outFrame, produced) === false) swallowed += 1;
         else writeOut(outFrame);
       }
     }
@@ -508,13 +512,13 @@ export async function relay(
         if (capture) capture.push(Buffer.from(value));
         for (const outFrame of dsml.push(value)) {
           noteFrameUsage(out, outFrame);
-          if (opts.onFrame?.(outFrame) === false) swallowed += 1;
+          if (opts.onFrame?.(outFrame, produced) === false) swallowed += 1;
           else writeOut(outFrame);
         }
       }
       for (const outFrame of dsml.finish()) {
         noteFrameUsage(out, outFrame);
-        if (opts.onFrame?.(outFrame) === false) swallowed += 1;
+        if (opts.onFrame?.(outFrame, produced) === false) swallowed += 1;
         else writeOut(outFrame);
       }
       return { produced, swallowed, disconnected };
@@ -563,7 +567,7 @@ export async function relay(
         if (processed !== null) {
           const frame = processed.replace(/\r+$/, "");
           noteFrameUsage(out, frame);
-          if (opts.onFrame?.(frame) === false) swallowed += 1;
+          if (opts.onFrame?.(frame, produced) === false) swallowed += 1;
           else writeOut(`${frame}\n\n`);
         }
       }
@@ -574,7 +578,7 @@ export async function relay(
         const processed = processEvent(buffer);
         if (processed !== null) {
           noteFrameUsage(out, processed);
-          if (opts.onFrame?.(processed) === false) swallowed += 1;
+          if (opts.onFrame?.(processed, produced) === false) swallowed += 1;
           else writeOut(processed);
         }
       }

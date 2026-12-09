@@ -317,9 +317,10 @@ export async function relayStream(
         // 入站协议在场：帧交编码器转译（anthropic / responses 事件族）
         ...(sink ? { sink } : {}),
         // 帧在本函数内部流转，逐帧记账只能由它递出来。
-        // 传 `produced > 0`：已经吐过内容时额度错误不能吞（客户端拿到的半截流
-        // 需要一个收尾，吞掉只会让它等到超时）。
-        onFrame: (frame) => noteStreamError(res, channel, cid, logger, frame, freeModel, produced > 0),
+        // `writtenSoFar` 由 sse-stream 在**写出前**传入实时帧数：闭包里读外层的
+        // `produced` 只是 await 前的快照，会把「先吐内容、后报额度」误判成零产出。
+        onFrame: (frame, writtenSoFar) =>
+          noteStreamError(res, channel, cid, logger, frame, freeModel, writtenSoFar > 0),
         ...(ensureHead ? { ensureHead } : {}),
       });
       produced = Math.max(produced, relayed.produced);
@@ -349,19 +350,21 @@ export async function relayStream(
    * 逐帧记账：业务错误帧（排队 / 额度 / 认证）不能吞得无声无息。
    *
    * 返回 `false` = 这一帧别写（零产出时的额度耗尽，见 `noteStreamError`）。
+   * 判据必须读**实时**的 `produced`：`accountFrame` 总在 `deliver` 之前调用，
+   * 所以「此前是否已交付过内容」正好等于当前 `produced > 0`。用初始化时的快照
+   * 会让「先吐内容、后报额度」被误判成零产出，把该收尾的错误帧也吞掉。
    */
-  let customProduced = initialContent || pendingFrames.length > 0 ? 1 : 0;
+  let produced = initialContent || pendingFrames.length > 0 ? 1 : 0;
   /** 被吞掉、未写给客户端的帧数（额度错误换号用）。 */
   let customSwallowed = 0;
   const accountFrame = (frame: Buffer | string): boolean =>
-    noteStreamError(res, channel, cid, logger, frame, freeModel, customProduced > 0);
+    noteStreamError(res, channel, cid, logger, frame, freeModel, produced > 0);
   /**
    * 交付计数 + 惰性写头：**所有**往客户端写出的路径都必须走这里（含心跳）。
    *
    * 计数是上层「零产出就换候选」的唯一依据 —— 漏记一条写出路径，就会把已经写了头
    * 的响应误判成还能重试（换渠道变成两个响应）。
    */
-  let produced = customProduced;
   const deliver = (frame: Buffer | string): void => {
     ensureHead?.();
     produced += 1;

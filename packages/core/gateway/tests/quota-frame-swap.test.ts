@@ -53,6 +53,21 @@ async function fakeUpstream(): Promise<{ server: Server; url: string; hits: () =
         res.end();
         return;
       }
+      // 先内容、后额度错误，且**不发 finish_reason**：用来测「已产出后错误帧是否照常写出」。
+      // 发了 finish_reason 的话翻译器会报 isDone()、网关提前停止读上游，根本读不到那帧错误。
+      if (auth.includes("streamthenquota")) {
+        const chunk = JSON.stringify({
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "m1",
+          choices: [{ index: 0, delta: { content: "partial" }, finish_reason: null }],
+        });
+        res.write(`data: ${chunk}\n\n`);
+        res.write(`data: ${QUOTA_FRAME}\n\n`);
+        res.end();
+        return;
+      }
       if (auth.includes("quota")) {
         res.write(`data: ${QUOTA_FRAME}\n\n`);
         res.end();
@@ -249,5 +264,29 @@ describe("流内额度错误帧：零产出换候选、已产出如实告知", (
     const { status, text } = await chat(gw.addr, true);
     assert.equal(status, 200, "头已发，状态码改不了");
     assert.match(text, /partial/, "已交付的内容不能丢");
+  });
+
+  /**
+   * 已产出后的额度错误帧**必须照常写出**，不能被吞。
+   *
+   * 这条专门盯一个曾出现过的实现缺陷：`onFrame` 的 `hasProduced` 若取闭包快照
+   * （relay 期间恒为初始值），「先吐内容、后报额度」会被误判成零产出 —— 错误帧被吞、
+   * `swallowed > 0` 又让上层不换候选，客户端拿到一条**没有收尾**的截断流。
+   *
+   * 与上一条的区别：假上游这里**不发 finish_reason**（否则翻译器报 `isDone()` 会提前
+   * 停止读上游，根本读不到那帧错误，测不到吞帧判断本身）。
+   */
+  it("已产出后的额度错误帧照常写出（防闭包快照误判）", async () => {
+    clearChannels();
+    const traeLikeQuota = (status: number, body: string): "balance" | null =>
+      status === 200 && body.includes("4008") ? "balance" : null;
+    setChannel(makeChannel("streamthenquota", upstream.url, traeLikeQuota));
+    seedAccount("streamthenquota");
+    poolUsage.writeBilling("streamthenquota", { total: { remain: 900, unit: "credits" } });
+
+    const { status, text } = await chat(gw.addr, true);
+    assert.equal(status, 200);
+    assert.match(text, /partial/, "已交付的内容不能丢");
+    assert.match(text, /4008|quota exhausted/, "已产出后错误帧必须送达，不能被吞成截断流");
   });
 });
