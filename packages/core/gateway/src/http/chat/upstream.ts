@@ -255,6 +255,24 @@ async function openChannelStream(
   };
 }
 
+/**
+ * 把 fetch 的「外层消息 + 真因」拼成一行诊断文本。
+ *
+ * Node 的 fetch 把 DNS / 连接 / TLS 的差异全收进 `err.cause`，只留
+ * `TypeError: fetch failed` —— 不把 cause 带出来，日志里就分不清是断网、域名解析
+ * 失败还是证书问题（2026-12-16 实测：唤醒后约 4 秒的 DNS 空窗只表现为 fetch failed）。
+ */
+export function describeFetchFailure(err: unknown): string {
+  const outer = String(err);
+  const cause = (err as { cause?: { code?: unknown; message?: unknown } }).cause;
+  const code = typeof cause?.code === "string" ? cause.code : "";
+  const message = typeof cause?.message === "string" ? cause.message : "";
+  const detail = [code, message].filter((part) => part !== "").join(": ");
+  if (detail === "") return outer;
+  // 上游 / 运行时可能回显路径或主机名；截断到 200 字符只为留因，不追求完整堆栈
+  return `${outer} [${detail.slice(0, 200)}]`;
+}
+
 export async function openStream(channel: Channel, c: Credential, body: Buffer): Promise<UpstreamCall> {
   const { upstream } = channel;
 
@@ -322,7 +340,7 @@ export async function openStream(channel: Channel, c: Credential, body: Buffer):
       status: 0,
       headers: new Headers(),
       body: null,
-      error: new Error(`upstream request failed: ${String(err)}`),
+      error: new Error(`upstream request failed: ${describeFetchFailure(err)}`),
       connectFailed,
       timeout: /timeout/i.test(String(err)) || (err as { name?: string }).name === "TimeoutError",
       authRejected: false,

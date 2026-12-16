@@ -25,6 +25,7 @@ import { rootDir } from "../../runtime/paths.js";
 import { loadUserSettings, saveUserSettings, disabledChannelSet, type ThemeMode } from "../../runtime/user-settings.js";
 import { startUpdateChecks, updateNotice } from "../../runtime/update-check.js";
 import { readChannelModels, rollbackChannelModels } from "../../runtime/channel-models.js";
+import { timerJumped } from "../../runtime/resume-guard.js";
 import { getChannelModelMeta, invalidateCrossModelIndex, poolCandidates, poolModels } from "../../pool/pool-targets.js";
 import { isPrefsModel, preferredChannelOf } from "../../pool/model-prefs.js";
 import * as poolUsage from "../../pool/pool-usage.js";
@@ -814,12 +815,25 @@ export async function runServe(options: ServeOptions): Promise<number> {
       stopSignalled();
     });
     const WATCHDOG_MS = 8_000;
+    const WATCHDOG_TICK_MS = 2_000;
+    /** 上一次看门狗 tick 的时刻：用来识别「进程被系统挂起后恢复」。 */
+    let lastCheckAt = Date.now();
     const watchdog = setInterval(() => {
-      if (Date.now() - lastPing > WATCHDOG_MS) {
+      const now = Date.now();
+      const jumped = timerJumped(lastCheckAt, now, WATCHDOG_TICK_MS);
+      lastCheckAt = now;
+      if (jumped) {
+        // 系统刚从睡眠 / 休眠恢复：挂起期间两端的定时器一起冻结，ping 断档不代表监督者
+        // 已死。把基线拨到当下、等下一个真实 ping —— 不这么做，每次唤醒都会误判
+        // `supervisor-gone`，worker 以 code=0 退出再被监督者重生（2026-12-16 实测）。
+        lastPing = now;
+        return;
+      }
+      if (now - lastPing > WATCHDOG_MS) {
         stopReason = "supervisor-gone";
         stopSignalled();
       }
-    }, 2_000);
+    }, WATCHDOG_TICK_MS);
     watchdog.unref(); // 不阻碍 shutdown 后的事件循环清空退出
   }
 

@@ -12,6 +12,7 @@ import { channelCapabilities, channels, type Channel, type SigninReward, type Si
 import { runInChannel } from "../runtime/channel-context.js";
 import { readFileSync } from "node:fs";
 import { ensureStateDir, stateDir } from "../runtime/paths.js";
+import { timerJumpSeconds, timerJumped } from "../runtime/resume-guard.js";
 import { prevRemainOf, writeAccountBilling, writeBilling } from "../pool/pool-usage.js";
 import {
   claimedTodayForAccount,
@@ -679,7 +680,19 @@ export function startAutoSignin(logger: (msg: string) => void = () => {}): void 
   if (started) return;
   started = true;
   signinLog = logger;
+  /** 上一次 tick 的时刻；`0` = 还没跑过。用来识别「进程被系统挂起后恢复」。 */
+  let lastTickAt = 0;
   const tick = async (): Promise<void> => {
+    const now = Date.now();
+    const jumped = timerJumped(lastTickAt, now, CHECK_INTERVAL_MS);
+    const gapSeconds = timerJumpSeconds(lastTickAt, now, CHECK_INTERVAL_MS);
+    lastTickAt = now;
+    if (jumped) {
+      // 睡眠唤醒后第一跳会一次性吃掉整段挂起时长：此刻 DNS 往往还没就绪，
+      // 继续领取只会在错误日志里刷一屏 fetch failed（2026-12-16 实测）。等下一轮。
+      signinLog(`auto signin skipped after resume (gap ${gapSeconds}s)`);
+      return;
+    }
     try {
       const { claimed } = await runOnce();
       if (claimed > 0) logger(`auto signin: ${claimed} channel(s) claimed`);

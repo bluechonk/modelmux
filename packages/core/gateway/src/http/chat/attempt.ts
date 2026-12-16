@@ -39,7 +39,7 @@ import {
   type QueueProbe,
 } from "./queue.js";
 import { callUpstream } from "./auth.js";
-import { openStream, type UpstreamCall } from "./upstream.js";
+import { describeFetchFailure, openStream, type UpstreamCall } from "./upstream.js";
 import { relayUpstream } from "./forward.js";
 import type { PoolCandidate } from "../../pool/pool-targets.js";
 import { getChannelModelMeta } from "../../pool/pool-targets.js";
@@ -61,6 +61,31 @@ export interface ChatError {
   status: number;
   code: string;
   message: string;
+}
+
+/**
+ * 这次失败是否计入**账号连败**（达 `FAIL_STREAK_LIMIT` 即熔断）。
+ *
+ * 判据（与 `docs/POOL-ARCHITECTURE.md` §3 一致）：
+ *   - 上游 4xx 业务错 → 请求级问题，不计
+ *   - **连接层失败**（`status <= 0` 且 `connectFailed`：DNS 解析失败、拒绝连接、
+ *     连接超时、socket 被重置）→ 不计：报文根本没到上游，问题在本机或链路上
+ *   - 容量型过载（渠道钩子命中）→ 不计：上游排队高峰不该把健康账号整批熔断
+ *
+ * 为什么连接层必须排除：一次本机断网（睡眠唤醒、Wi-Fi 重连）会让池里每条渠道
+ * 在同一分钟各累一次连败，全部打成 `error` 并进入 30s→…→30min 的退避，网络恢复后
+ * 仍然整池不可用（2026-12-16 实测：7 个渠道集体熔断，用户随后只能看到 502/503）。
+ * 这类失败只留渠道级短冷却（`noteFailure` 的 `FAIL_COOLDOWN_MS`），足以避免持续撞墙。
+ *
+ * 导出仅供测试直接断言判据。
+ */
+export function countsAsAccountStreak(
+  call: Pick<UpstreamCall, "status" | "connectFailed">,
+  capacity: boolean,
+): boolean {
+  if (call.status > 0 && call.status < 500) return false;
+  if (call.connectFailed === true) return false;
+  return !capacity;
 }
 
 /**
@@ -556,7 +581,7 @@ export async function attemptCandidate(
           error: { status: 400, code: "unsupported_input", message: String(err) },
         };
       } else {
-        logger(`upstream prepare failed (channel ${cid}): ${String(err)}`);
+        logger(`upstream prepare failed (channel ${cid}): ${describeFetchFailure(err)}`);
         noteFailure(cid, activeKeyOf(cid));
         // 请求体协议错是客户端问题（如 tool 消息序列），不计凭据连败
         return {
@@ -566,7 +591,7 @@ export async function attemptCandidate(
             code: "upstream_error",
             // 渠道层的 prepare 错误文案本身不含敏感信息（如上游对请求体回 413），
             // 透出真实原因比「see gateway logs」更利于客户端自行调整（上下文过大等）
-            message: `upstream prepare request failed: ${String(err)}`,
+            message: `upstream prepare request failed: ${describeFetchFailure(err)}`,
           },
         };
       }
@@ -798,7 +823,15 @@ export async function attemptCandidate(
         inChannel(getChannel(cid), () =>
           getChannel(cid)!.upstream.isCapacityError?.(call.status, bodySnippet ?? ""),
         ) === true;
-      if (!capacity) noteAccountFailure(cid);
+      if (countsAsAccountStreak(call, capacity)) {
+        noteAccountFailure(cid);
+      } else if (call.connectFailed === true) {
+        logThrottled(
+          logger,
+          `chat:connect-failed:${cid}`,
+          `connection-level failure (channel ${cid}); not counted as an account streak: ${String(call.error?.message ?? "")}`,
+        );
+      }
     }
     // 上游 4xx 业务错（上下文超限、参数不识别等）原样透传状态码：客户端（claude code /
     // codex）对 4xx 不重试、对 502 会重试 —— 转成 502 会让客户端对着一个改不了参数的

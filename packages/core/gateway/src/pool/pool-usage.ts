@@ -24,6 +24,7 @@ import {
 import { normalizeCredentialShape } from "../runtime/credential-shape.js";
 import { noteOnce } from "../runtime/paths.js";
 import { poolStore } from "../runtime/pool-store.js";
+import { timerJumpSeconds, timerJumped } from "../runtime/resume-guard.js";
 import { aggregateModelTps, listAccessDates, localDate } from "../runtime/log-store.js";
 
 /** 账单缓存有效期：8 小时 ≈ 一天三次。 */
@@ -1701,7 +1702,20 @@ export function startBillingRefresher(
     logger("billing refresher disabled (MODELMUX_BILLING_REFRESH_MS=0)");
     return;
   }
+  /** 上一轮 tick 的时刻；`0` = 还没开始。用来识别「进程被系统挂起后恢复」（见 §3）。 */
+  let lastTickAt = 0;
   const runRound = (): void => {
+    const now = Date.now();
+    const jumped = timerJumped(lastTickAt, now, interval);
+    const gapSeconds = timerJumpSeconds(lastTickAt, now, interval);
+    lastTickAt = now;
+    if (jumped) {
+      // 刚从睡眠 / 休眠恢复：DNS 与网卡往往还没就绪（2026-12-16 实测唤醒后约 4s 内
+      // 解析失败），这一轮必然全失败，只会在错误日志里刷一屏 fetch failed。
+      // 跳过它 —— 下一个 tick 自然落在网络可用之后，代价是额度最多晚 15s 刷新。
+      logger(`info: billing refresh skipped after resume (gap ${gapSeconds}s)`);
+      return;
+    }
     void runScheduledRefresh(logger)
       .then((result) => {
         if (result.queriedAccounts > 0 || result.failed.length > 0) {
