@@ -23,6 +23,7 @@ import { activeAccountHealth, captureActive, markActiveHealth } from "../dist/ru
 import { clearChannels, setChannel, type Channel, type ChannelConfig } from "../dist/runtime/channel.js";
 import { registerChannelSupply } from "./registry-seed.ts";
 import { resolvePoolRoute } from "../dist/http/chat/route.js";
+import { setPreferredChannel } from "../dist/pool/model-prefs.js";
 import { localDate } from "../dist/runtime/log-store.js";
 import * as gateway from "../dist/http/server.js";
 import * as paths from "../dist/runtime/paths.js";
@@ -231,6 +232,73 @@ describe("路由剔除凭据失效（unauthorized）的渠道", () => {
       ["alpha", "beta"],
       "全池终态时回退完整候选（与冷却同口径）",
     );
+  });
+});
+
+/**
+ * 模型级偏好是**锁定**不是「置顶」：偏好渠道可用时请求只走它，整家不可用才顺延。
+ *
+ * 回归来源（2026-12-16 用户实测）：设了偏好 codebuddy，日志里却看到 traecn 承接 ——
+ * 旧的「置顶」语义在偏好渠道冷却 / 失败时静默换家，与用户表达的「只走这家」不一致。
+ */
+describe("模型级偏好：锁定偏好渠道，整家不可用才顺延", () => {
+  let root = "";
+  let upstream: Awaited<ReturnType<typeof fakeUpstream>>;
+
+  before(async () => {
+    root = mkdtempSync(join(tmpdir(), "modelmux-pin-"));
+    process.env["MODELMUX_HOME"] = root;
+    upstream = await fakeUpstream();
+    clearChannels();
+    poolUsage.resetPoolLedgerForTest();
+    setChannel(makeChannel("alpha", { token: "tok-alpha", upstreamUrl: upstream.url }));
+    setChannel(makeChannel("beta", { token: "tok-beta", upstreamUrl: upstream.url }));
+    seedAccount("alpha");
+    seedAccount("beta");
+    // alpha 额度更高：没有偏好时它排第一
+    poolUsage.writeBilling("alpha", { total: { remain: 900, unit: "credits" } });
+    poolUsage.writeBilling("beta", { total: { remain: 100, unit: "credits" } });
+  });
+
+  after(async () => {
+    await new Promise<void>((r) => upstream.server.close(() => r()));
+    // 冷却写进了模块级账本缓存：不复位会让后续用例看到上一条的 60s 冷却
+    poolUsage.resetPoolLedgerForTest();
+    delete process.env["MODELMUX_HOME"];
+    clearChannels();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("偏好渠道可用时 attempts 只有它（即使额度更低）", () => {
+    setPreferredChannel("deepseek-v4.1-flash", "beta");
+    const route = resolvePoolRoute("deepseek-v4.1-flash", 0, {} as ServerResponse, () => {});
+    assert.ok(route !== null);
+    assert.deepEqual(route.attempts.map((c) => c.cid), ["beta"], "锁定偏好渠道，不再顺带排在后面的候选");
+  });
+
+  it("清除偏好 → 回到额度降序的完整候选", () => {
+    setPreferredChannel("deepseek-v4.1-flash", null);
+    const route = resolvePoolRoute("deepseek-v4.1-flash", 0, {} as ServerResponse, () => {});
+    assert.ok(route !== null);
+    assert.deepEqual(route.attempts.map((c) => c.cid), ["alpha", "beta"]);
+  });
+
+  it("偏好渠道凭据失效 → 顺延其余候选", () => {
+    setPreferredChannel("deepseek-v4.1-flash", "beta");
+    markActiveHealth("unauthorized", "beta");
+    const route = resolvePoolRoute("deepseek-v4.1-flash", 0, {} as ServerResponse, () => {});
+    assert.ok(route !== null);
+    assert.deepEqual(route.attempts.map((c) => c.cid), ["alpha"], "整家不可用才顺延");
+    markActiveHealth("ok", "beta");
+  });
+
+  it("偏好渠道冷却中 → 顺延其余候选", () => {
+    setPreferredChannel("deepseek-v4.1-flash", "beta");
+    poolUsage.noteFailure("beta", undefined, 60_000);
+    const route = resolvePoolRoute("deepseek-v4.1-flash", 0, {} as ServerResponse, () => {});
+    assert.ok(route !== null);
+    assert.deepEqual(route.attempts.map((c) => c.cid), ["alpha"]);
+    setPreferredChannel("deepseek-v4.1-flash", null);
   });
 });
 

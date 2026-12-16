@@ -388,12 +388,10 @@ export function Accounts(): ReactElement {
           </div>
 
           {/*
-            模型级渠道偏好：只渲染**多渠道供给**的模型（覆盖范围由服务端家族表的
-            `PREFS_CANONICALS` 决定；收窄到唯一渠道的模型没有偏好语义，UI 不显示、
-            选路默认走它）。
-            被偏好的渠道在选路里**置顶**，其余仍按剩余额度顺延 —— 被偏好的渠道
-            冷却 / 额度耗尽时自然落到别家，不需要额外开关（口径见
-            docs/POOL-ARCHITECTURE.md §2.4）。
+            模型级渠道偏好：只渲染**多渠道供给**的模型（覆盖范围由服务端按注册表供给家数
+            派生；收窄到唯一渠道的模型没有偏好语义，UI 不显示、选路默认走它）。
+            被偏好的渠道是**锁定**：只要它可用（未冷却、凭据有效、渠道未关闭），请求只走它；
+            整家不可用时才顺延到其余候选（口径见 docs/POOL-ARCHITECTURE.md §2.4）。
 
             段落**恒渲染**：模型清单由服务端从家族表派生（不再依赖 `/v1/models`
             的轮询结果），刚起进程 / 上游抖动时也不会整段消失，用户始终有处设置。
@@ -404,6 +402,9 @@ export function Accounts(): ReactElement {
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div className="min-w-0">
                 <h2 className="mb-2 text-xs font-medium text-ink-soft">渠道偏好</h2>
+                <p className="mb-2 text-xs text-ink-faint">
+                  选定后只走该渠道；它整体不可用（冷却 / 凭据失效 / 渠道关闭）才顺延。
+                </p>
                 <div className="flex flex-col gap-2">
                   {modelPrefs.map((pref) => (
                     // 一行一个模型，行高与右栏「模型清单」对齐（右栏每行是「模型名 + 规格」两行，

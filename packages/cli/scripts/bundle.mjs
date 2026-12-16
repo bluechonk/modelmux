@@ -35,13 +35,14 @@ await build({
 /**
  * 把共享层的模型注册表复制到 `dist/models.json`。
  *
- * 缺文件时模型面会为空（客户端看到空列表），构建期必须让这件事可见而不是静默通过。
+ * 缺表 = 构建失败：源表不存在时运行时模型面为空（`/v1/models` 恒空），
+ * 静默通过在 tarball 里发出残缺包，所以这里必须让构建以非零码终止。
  */
 function copyRegistry() {
   const src = join(gatewayRoot, "models.json");
   if (!existsSync(src)) {
-    console.error(`[bundle] 缺模型注册表：${relative(repoRoot, src)}（模型面会为空）`);
-    return;
+    console.error(`[bundle] 缺模型注册表：${relative(repoRoot, src)}（模型面会为空，构建失败）`);
+    process.exit(1);
   }
   const dest = join(cliRoot, "dist", "models.json");
   mkdirSync(dirname(dest), { recursive: true });

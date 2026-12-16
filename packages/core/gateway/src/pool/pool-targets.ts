@@ -1,5 +1,5 @@
 /**
- * 公共模型池：对外只暴露 deepseek 系列（见 `model-family.ts`），客户端用**裸模型名**请求。
+ * 公共模型池：对外只暴露注册表 `expose` 开放的模型（数据在 `models.json`），客户端用**裸模型名**请求。
  *
  * 渠道归属由网关按「账号池剩余额度之和」自动选择（`poolCandidates`），渠道内再走既有的
  * 账号轮换（`pool/account-rotate.ts`）；设计细节见 docs/POOL-ARCHITECTURE.md。
@@ -16,8 +16,7 @@ import { readCatalogCache } from "../runtime/catalog-cache.js";
 import { readModelSpecs, type ModelSpecEntry } from "../runtime/model-specs.js";
 import {
   canonicalOf,
-  POOL_EXPOSED_IDS,
-  SINGLE_CHANNEL_SUPPLY,
+  poolModelIds,
 } from "./model-family.js";
 import { providersOf, registryModelOf, upstreamIdOf } from "./model-registry.js";
 import { preferredChannelOf } from "./model-prefs.js";
@@ -43,13 +42,13 @@ function channelExposes(canonical: string, cid: string, channel: Channel): boole
 }
 
 /**
- * 对外暴露的模型池：家族表里**至少有一家渠道目录声明**的 id，按家族表顺序。
+ * 对外暴露的模型池：`expose` 里**至少有一家渠道能供给**的 id，按 `expose` 顺序。
  *
  * 供给范围**运行时问各渠道目录**（`catalog.exposedIds()`），不写死在注册表或代码里 ——
  * 渠道目录变了（上游加/下模型、用户改 `hidden`）候选自动跟着变。
  */
 export function poolModels(): string[] {
-  return POOL_EXPOSED_IDS.filter((id) => poolCandidates(id).length > 0);
+  return poolModelIds().filter((id) => poolCandidates(id).length > 0);
 }
 
 export type PoolModel = string;
@@ -422,14 +421,12 @@ export function poolCandidates(model: PoolModel): PoolCandidate[] {
   const canonical = canonicalOf(model);
   if (!canonical) return [];
   const declared = new Set(providersOf(canonical));
-  const only = SINGLE_CHANNEL_SUPPLY[canonical];
   const out: PoolCandidate[] = [];
   // 设置弹窗关闭的渠道 = 不参与选路；集合在循环外取一次（逐渠道读盘是热路径回退）
   const disabled = disabledChannelSet();
   for (const channel of channels()) {
     const cid = channel.config.cid;
     if (disabled.has(cid)) continue;
-    if (only && cid !== only) continue;
     if (!declared.has(cid) && !channelExposes(canonical, cid, channel)) continue;
     out.push({ cid, channel, exposedId: canonical });
   }
@@ -470,8 +467,8 @@ function sortByPriority(candidates: readonly PoolCandidate[], canonical: string)
     if (pb !== pa) return pb - pa;
     return a.cid < b.cid ? -1 : a.cid > b.cid ? 1 : 0;
   });
-  // 模型级偏好**置顶**：用户指定「这个模型就走这家」，优先于一切自动排序。
-  // 只是换顺序，不改候选集 —— 被偏好的渠道冷却 / 额度耗尽时，后面几家照常顶上。
+  // 模型级偏好排到最前（真正的**锁定**在 `http/chat/route.ts`：偏好渠道可用时只发它）。
+  // 这里仍保留排序语义：偏好渠道不可用而顺延时，它仍是下一个要试的。
   const preferred = preferredChannelOf(canonical);
   if (preferred === null) return sorted;
   const at = sorted.findIndex((c) => c.cid.toLowerCase() === preferred.toLowerCase());

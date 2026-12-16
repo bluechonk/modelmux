@@ -268,28 +268,24 @@ for (const pkgPath of NO_EMIT_PACKAGES) {
 const gwDeps = Object.keys(JSON.parse(read("packages/core/gateway/package.json")).dependencies ?? {});
 check(gwDeps.length === 0, `packages/core/gateway: 共享包必须零运行依赖，当前 ${gwDeps.join(", ")}`);
 
-// 对外模型池：网关只卖家族表里声明的模型，客户端用**裸模型名**请求（渠道由网关按额度挑）。
-// 家族名是**产品面**，允许且只允许在 `pool/model-family.ts` 里声明 —— 其余共享层文件
-// 仍不得硬编码厂商模型名（渠道知识只活在渠道包内，`AGENTS.md` 的「仓库结构」）。
+// 对外模型池：网关只卖注册表 `expose` 里的模型，客户端用**裸模型名**请求（渠道由网关按额度挑）。
+// 模型名是**数据**：在册全集与开关都在 `packages/core/gateway/models.json`，共享层代码里
+// 不许再出现厂商模型名字面量 —— 新增 / 下线一个型号只改数据文件（docs/CONTRACT-TS.md §4.1）。
 const poolTargets = read("packages/core/gateway/src/pool/pool-targets.ts");
 check(/export function poolModels\(\)/.test(poolTargets), "pool-targets.ts: 缺 poolModels()（对外模型池收集）");
 check(/export function poolCandidates\(/.test(poolTargets), "pool-targets.ts: 缺 poolCandidates()（跨渠道候选收集）");
 
 const FAMILY_FILE = "packages/core/gateway/src/pool/model-family.ts";
+const REGISTRY_SRC = "packages/core/gateway/src/pool/model-registry.ts";
 const modelFamily = read(FAMILY_FILE);
-check(/export const POOL_MODEL_IDS/.test(modelFamily), "model-family.ts: 缺 POOL_MODEL_IDS（对外模型家族）");
-check(/export function canonicalOf\(/.test(modelFamily), "model-family.ts: 缺 canonicalOf()（canonical / 别名归并）");
-
-// `/v1/models` 的 `owned_by` 来自 `MODEL_OWNER`：每个对外 canonical 都必须登记，
-// 否则 `ownerOf()` 会静默回落 `modelmux`，客户端拿到伪造的厂商标识。
-const exposedCanonicals = [...modelFamily.matchAll(/"([a-z0-9.-]+)":\s*"\1"/g)].map((m) => m[1]);
-const ownerBlock = /const MODEL_OWNER[^}]*}/.exec(modelFamily)?.[0] ?? "";
-for (const canonical of exposedCanonicals) {
-  check(
-    ownerBlock.includes(`"${canonical}"`),
-    `model-family.ts: MODEL_OWNER 缺 "${canonical}"（owned_by 会回落成 modelmux）`,
-  );
-}
+const registrySrc = read(REGISTRY_SRC);
+check(/export function canonicalOf\(/.test(registrySrc), "model-registry.ts: 缺 canonicalOf()（canonical / 别名归并）");
+check(/export function poolModelIds\(/.test(registrySrc), "model-registry.ts: 缺 poolModelIds()（expose 派生）");
+check(/export function setExposedModel\(/.test(registrySrc), "model-registry.ts: 缺 setExposedModel()（设置页开关的落点）");
+check(
+  /canonicalOf/.test(modelFamily) && /isClientModelId/.test(modelFamily),
+  "model-family.ts: 缺派生视图（canonicalOf / isClientModelId）",
+);
 
 /** 剥掉注释后再查字面量（JSDoc 里的示例 id 是文档，不是代码持有的模型知识）。 */
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
@@ -304,48 +300,23 @@ const walkSrc = (dir) =>
   });
 for (const file of walkSrc(gatewaySrc)) {
   const rel = file.slice(repo.length + 1).split("\\").join("/");
-  if (rel === FAMILY_FILE) continue;
   check(
     !VENDOR_MODEL_RE.test(stripComments(readFileSync(file, "utf8"))),
-    `${rel}: 共享层不得硬编码厂商模型名（唯一落点是 pool/model-family.ts）`,
+    `${rel}: 共享层不得硬编码厂商模型名（唯一落点是 models.json 数据文件）`,
   );
 }
 
-// ── 统一模型注册表：供给范围与上游 id 映射（产品面策略）────────────────────────
+// ── 统一模型注册表：在册全集 + `expose` 开关（产品面策略）────────────────────
 //
-// 注册表（`packages/core/gateway/models.json`）是对外模型面的唯一声明：哪个渠道供哪个
-// 模型、各渠道上游叫什么、对外规格是多少。此前这些分散在 12 个渠道的 `models.json` +
-// `hidden` 标记里（2026-11-08 收敛为单文件，见 docs/MODEL-CATALOG.md）。
+// 注册表（`packages/core/gateway/models.json`）是对外模型面的唯一声明：在册全集、开放
+// 范围、每个渠道上游叫什么、对外规格是多少。用户文件按条目覆盖规格并可改 `expose`。
 //
-// 这里机械守住三件事：
-//   1. 注册表只声明家族表里的模型（家族外的一律 400，不该出现在供给声明里）；
-//   2. 每个模型至少一家渠道供给（否则这个模型对外永远无货）；
-//   3. 每个 cid 都是真实存在的渠道包（拼错会让该渠道静默不参与路由）。
+// 这里机械守住四件事：
+//   1. `expose` 非空且是 `models` 的子集（开放一个不在册的模型 = 对外报名却无规格）；
+//   2. 每个在册模型声明了 `owner`（否则 `/v1/models` 的 `owned_by` 回落成 `modelmux`）；
+//   3. 每个模型至少一家渠道供给（否则这个模型对外永远无货）；
+//   4. 每个 cid 都是真实存在的渠道包（拼错会让该渠道静默不参与路由）。
 const REGISTRY_FILE = "packages/core/gateway/models.json";
-// `const CANONICAL[^=]*=` 容忍类型注解（`Readonly<Record<…>>`）；解析不出来会让下面的
-// 家族判定全部落空，所以先按条目数守卫 fail-loud —— 校验器自己不许静默失败。
-// 门槛是「至少一条」而不是两条：家族按产品决定收窄到一个模型是合法状态
-// （2026-12 起只剩 deepseek-v4.1-flash），而 0 条只可能是正则脱节。
-const canonicalBlock = /const CANONICAL[^=]*=\s*\{[^}]*\}/.exec(modelFamily)?.[0] ?? "";
-const CANONICAL_OF = {};
-for (const m of canonicalBlock.matchAll(/"([a-z0-9.-]+)":\s*"([a-z0-9.-]+)"/g)) CANONICAL_OF[m[1]] = m[2];
-check(
-  Object.keys(CANONICAL_OF).length >= 1,
-  "model-family.ts: CANONICAL 表解析失败，注册表的家族校验无法执行（正则与源码形态脱节）",
-);
-/** 行 id 到家族规范名；不在家族表内回 null。 */
-const familyOfRow = (id) => {
-  const normalized = id
-    .trim()
-    .toLowerCase()
-    .replace(/^(sn-|z-ai-|bytedance-)/, "")
-    .replace(/(\d)-(\d)/g, "$1.$2")
-    .replace(/-official$/, "")
-    .replace(/-\d{4}$/, "")
-    .replace(/-latest$/, "");
-  const canonical = CANONICAL_OF[normalized] ?? normalized;
-  return canonical in CANONICAL_OF ? canonical : null;
-};
 check(existsSync(join(repo, REGISTRY_FILE)), `${REGISTRY_FILE}: 缺统一模型注册表（模型面会是空的）`);
 if (existsSync(join(repo, REGISTRY_FILE))) {
   let registry = null;
@@ -359,7 +330,10 @@ if (existsSync(join(repo, REGISTRY_FILE))) {
     check(Object.keys(models).length > 0, `${REGISTRY_FILE}: models 为空（对外模型面不能为空）`);
     const knownCids = new Set(channelDirs);
     for (const [id, row] of Object.entries(models)) {
-      check(familyOfRow(id) !== null, `${REGISTRY_FILE}: "${id}" 不在模型家族表里`);
+      check(
+        typeof row?.owner === "string" && row.owner.trim() !== "",
+        `${REGISTRY_FILE}: "${id}" 缺 owner（/v1/models 的 owned_by 会回落成 modelmux）`,
+      );
       check(
         typeof row?.contextWindow === "number" && row.contextWindow > 0,
         `${REGISTRY_FILE}: "${id}" 的 contextWindow 必须是正数`,
@@ -387,6 +361,26 @@ if (existsSync(join(repo, REGISTRY_FILE))) {
           `${REGISTRY_FILE}: "${id}" 的渠道 "${cid}" contextWindow 必须是正数`,
         );
       }
+      const aliases = row?.aliases;
+      check(
+        aliases === undefined ||
+          (Array.isArray(aliases) && aliases.every((a) => typeof a === "string" && a.trim() !== "")),
+        `${REGISTRY_FILE}: "${id}" 的 aliases 必须是非空字符串数组`,
+      );
+    }
+    const expose = registry.expose;
+    check(
+      Array.isArray(expose) && expose.length > 0,
+      `${REGISTRY_FILE}: expose 必须是非空数组（至少开放一个模型）`,
+    );
+    if (Array.isArray(expose)) {
+      for (const id of expose) {
+        check(
+          typeof id === "string" && Object.hasOwn(models, id),
+          `${REGISTRY_FILE}: expose 里的 "${String(id)}" 不在 models 里（不在册的模型不能开放）`,
+        );
+      }
+      check(new Set(expose).size === expose.length, `${REGISTRY_FILE}: expose 有重复项`);
     }
   }
 }

@@ -1,7 +1,14 @@
 {
   "version": 1,
+  "expose": [
+    "deepseek-v4.1-flash"
+  ],
   "models": {
     "deepseek-v4.1-flash": {
+      "owner": "deepseek",
+      "aliases": [
+        "deepseek-flash"
+      ],
       "contextWindow": 1000000,
       "maxOutput": 128000,
       "inputModalities": [
@@ -18,6 +25,76 @@
         "catpaw": {
           "slug": "deepseek-v4.1-flash",
           "contextWindow": 600000
+        }
+      }
+    },
+    "glm-5.3-flash": {
+      "owner": "z-ai",
+      "contextWindow": 800000,
+      "maxOutput": 32000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "catpaw": {
+          "slug": "glm-5.3-flash",
+          "contextWindow": 800000
+        },
+        "codebuddycn": {
+          "slug": "glm-5.3-flash",
+          "contextWindow": 1000000
+        },
+        "loomy": {
+          "slug": "GLM-5.3-Flash",
+          "contextWindow": 1048576
+        },
+        "qwenworkcn": {
+          "slug": "glm-5.3-flash",
+          "contextWindow": 1000000
+        },
+        "raccoon": {
+          "slug": "sn-glm-5-3-flash",
+          "contextWindow": 1000000
+        },
+        "traecn": {
+          "slug": "glm-5.3-flash",
+          "contextWindow": 1000000
+        },
+        "workbuddy": {
+          "slug": "glm-5.3-flash",
+          "contextWindow": 1000000
+        }
+      }
+    },
+    "kimi-k3.1-pro": {
+      "owner": "moonshot",
+      "contextWindow": 800000,
+      "maxOutput": 100000,
+      "inputModalities": [
+        "text"
+      ],
+      "channels": {
+        "catpaw": {
+          "slug": "kimi-k3.1-pro",
+          "contextWindow": 800000
+        },
+        "codebuddycn": "kimi-k3.1-pro",
+        "qwenworkcn": {
+          "slug": "kimi-k3.1-pro",
+          "contextWindow": 1000000
+        },
+        "raccoon": {
+          "slug": "sn-kimi-k3-1-pro",
+          "contextWindow": 1000000
+        },
+        "traecn": {
+          "slug": "kimi-k3.1-pro",
+          "contextWindow": 1000000
+        },
+        "workbuddy": {
+          "slug": "kimi-k3.1-pro",
+          "contextWindow": 1000000
         }
       }
     }

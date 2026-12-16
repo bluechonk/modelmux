@@ -112,14 +112,18 @@ export {
   type PoolCandidate,
 } from "./pool/pool-targets.js";
 
-// 对外模型家族（产品面：卖哪几个模型 + 别名归并 + owned_by）
+// 对外模型家族（产品面：当前开放哪些模型 + 别名归并 + owned_by）；
+// 在册全集与 `expose` 开关的数据源是 `pool/model-registry.ts`
 export {
-  POOL_MODEL_IDS,
-  POOL_EXPOSED_IDS,
   canonicalOf,
+  isClientModelId,
   isPoolModel,
   ownerOf,
+  poolExposedIds,
+  prefsCanonicals,
+  unexposedModelIds,
 } from "./pool/model-family.js";
+export { poolModelIds, registryModelIds, setExposedModel } from "./pool/model-registry.js";
 
 // 公共模型池的账本（账单已用量 + 失败冷却；落 <root>/pool-usage.json）
 export * as poolUsage from "./pool/pool-usage.js";

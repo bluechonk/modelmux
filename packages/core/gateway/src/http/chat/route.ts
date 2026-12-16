@@ -17,6 +17,7 @@ import { getRequestLog, noteRequestRoute, type RouteSkipReason } from "../../run
 import { poolCandidates, type PoolCandidate } from "../../pool/pool-targets.js";
 import { channelContextWindowOf } from "../../pool/model-registry.js";
 import { resolveInboundModel } from "../../pool/inbound-model.js";
+import { preferredChannelOf } from "../../pool/model-prefs.js";
 import { isCooling, maybeRefreshBilling } from "../../pool/pool-usage.js";
 import { maxPoolAttempts } from "./candidates.js";
 import { loadCredentialSafe } from "./queue.js";
@@ -175,7 +176,24 @@ export function resolvePoolRoute(
     }
     return true;
   });
-  const attempts = (available.length > 0 ? available : fit).slice(0, maxPoolAttempts());
+  // 模型级偏好是**锁定**而不是「置顶」：用户表达的是「这个模型只走这家」。
+  // 只要偏好渠道仍可用（在候选里、且没被冷却 / 凭据失效剔掉），attempts 就只有它；
+  // 它整体不可用（冷却、凭据失效、渠道关闭 / 未注册）才顺延到其余候选 —— 否则
+  // 「我设了 codebuddy 优先，日志却跑到 traecn」正是这么发生的（用户口径 2026-12-16）。
+  const preferred = preferredChannelOf(target);
+  const pinned =
+    preferred === null
+      ? null
+      : available.find((c) => c.cid.toLowerCase() === preferred.toLowerCase()) ?? null;
+  if (pinned !== null) {
+    logger(`pool: pinned ${pinned.cid} for ${target}（模型级偏好：只走这一家）`);
+  } else if (preferred !== null && available.length > 0) {
+    logger(`pool: preferred channel ${preferred} unusable for ${target}（冷却 / 凭据失效 / 未注册）；顺延到其余候选`);
+  }
+  const attempts = (pinned !== null ? [pinned] : available.length > 0 ? available : fit).slice(
+    0,
+    maxPoolAttempts(),
+  );
   if (available.length === 0) {
     // 只记录异常路径：候选被过滤属设计内行为，逐请求输出会在冷却窗口内产生大量重复日志
     logger(

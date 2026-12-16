@@ -73,10 +73,27 @@ export interface UiSnapshot {
    * 模型级渠道偏好（「这个模型优先走哪家」）。
    *
    * `channels` 是该模型的全部候选渠道，`preferred` 为当前偏好（`null` = 自动选路）。
-   * 偏好的渠道在选路里**置顶**，其余渠道仍按剩余额度排在后面；被偏好的渠道
-   * 冷却 / 额度耗尽时自然顺延，不需要额外开关。
+   * 偏好是**锁定**：该渠道可用时只发它，整家不可用才顺延。
    */
   model_prefs: Array<{ model: string; channels: string[]; preferred: string | null }>;
+  /**
+   * 在册模型清单（设置页「模型」开关）。
+   *
+   * `exposed` = 已对外开关（写进注册表 `expose`）；`available` = 当前至少一家渠道
+   * 能供给（渠道没登录时开关可以打开，但 `/v1/models` 不会报名）。
+   */
+  model_registry?: Array<{
+    model: string;
+    exposed: boolean;
+    available: boolean;
+    channels: string[];
+    contextWindow: number;
+    maxOutput: number;
+  }>;
+  /** 注册表来源：`file` = 用户文件参与合并，`builtin` = 只有随包表。 */
+  registry_source?: "file" | "builtin";
+  /** 用户注册表损坏的原因；非空时设置页要显式提示（否则模型面莫名变少）。 */
+  registry_error?: string | null;
   /**
    * 各渠道的能力位（键 = cid）。
    *
@@ -291,6 +308,8 @@ export interface AccessLogEntry {
     est: number;
     candidates: string[];
     attempts: string[];
+    /** 真正发出过上游请求的渠道（缺省 = 历史行 / 未记录）。 */
+    tried?: string[];
     skipped: Array<{ cid: string; why: "auth" | "cred_error" | "window" | "unauthorized" | "cooling" }>;
   };
 }

@@ -6,17 +6,18 @@
 
 ## 1. 目标
 
-网关对外只卖**固定几个模型**，规格是产品决策而不是上游目录的副产品：
+网关卖哪些模型由**一份注册表**决定，规格是产品决策而不是上游目录的副产品：
 
 - 客户端拿到一致、完整、可预期的模型配置；
+- **哪些模型对外开放由用户决定**（`expose` 开关），在册全集保留全部型号，随时可开可收；
 - 哪个渠道供哪个模型由**一份声明**决定，不再逐渠道各写一套；
 - 对外名到各渠道上游 id 的映射显式记录（上游写法千差万别）。
 
 ## 2. 落点
 
 ```
-~/.modelmux/models.json            # 用户可改；缺失/损坏时回落随包默认表
-packages/core/gateway/models.json  # 随包默认表（bundle 后复制到 cli/dist/models.json）
+~/.modelmux/models.json            # 用户文件：按条目覆盖规格 + expose 开关；缺失/损坏回落随包表
+packages/core/gateway/models.json  # 随包**在册全集**（bundle 后复制到 cli/dist/models.json）
 ```
 
 `MODELMUX_REGISTRY_FILE` 可整体改指向另一个文件（多实例 / 测试隔离）。
@@ -26,8 +27,11 @@ packages/core/gateway/models.json  # 随包默认表（bundle 后复制到 cli/d
 ```json
 {
   "version": 1,
+  "expose": ["deepseek-v4.1-flash"],
   "models": {
-    "<对外模型名>": {
+    "<在册模型名>": {
+      "owner": "deepseek",
+      "aliases": ["deepseek-flash"],
       "contextWindow": 1000000,
       "maxOutput": 128000,
       "inputModalities": ["text", "image"],
@@ -39,9 +43,12 @@ packages/core/gateway/models.json  # 随包默认表（bundle 后复制到 cli/d
 
 | 字段 | 含义 |
 | --- | --- |
+| `expose` | 对外开放的模型子集（顺序即展示顺序）；用户文件的这个字段**整字段覆盖** |
+| `owner` | `/v1/models` 的 `owned_by`；缺省回落 `modelmux` |
+| `aliases` | 渠道目录里的等价写法，只用于归一，**不对客户端开放** |
 | `contextWindow` / `maxOutput` | 对外报值，`/v1/models` 原样返回 |
 | `inputModalities` | 输入模态（客户端据此决定本地是否拦图片） |
-| `channels` | 上游 id 映射的**兜底**：键是渠道 cid，值是该渠道上游的真名。候选列表不再靠它（见 §5） |
+| `channels` | 上游 id 映射：键是渠道 cid，值是上游真名或 `{slug, contextWindow?}`。渠道级窗口缺省回落模型级（见 §5） |
 
 `channels` 是这份表的关键：渠道上游 id 形态各异（`gfmodel` /
 `sn-deepseek-v4-1-flash-1017` / `LongCat-2.5`），请求下发时按它替换模型名。
@@ -49,15 +56,14 @@ packages/core/gateway/models.json  # 随包默认表（bundle 后复制到 cli/d
 
 ## 4. 校验与回落
 
-整份表**要么全用、要么全弃**，不做字段级修补：
+用户文件与随包表**按条目合并**：`models` 同 key 覆盖（未提到的型号照旧在册），
+`aliases` / `owner` 缺省沿用随包值，`expose` 整字段覆盖。任一条目不合法 → 整份回落
+随包表，原因进 `/v1/models` 的 `registry_error`（不猜、不修补）。
 
-- 任一模型缺 `contextWindow` / `maxOutput`、非正数、`channels` 为空或上游 id 为空串
-  → 整份表判损坏；
-- 模型名不在家族表（`pool/model-family.ts`）里 → 整份表判损坏；
-- 判损坏或文件缺失 → 回落**随包默认表**，并在 `/v1/models` 的应答里带
-  `registry_source: "builtin"` 与 `registry_error`。
-
-不缓存：文件是用户可改的静态配置，每次请求读一次盘（几 KB），换来「改完立即生效」。
+- 判损坏的情形：`contextWindow` / `maxOutput` 非正数、`channels` 为空、上游 id 为空串、
+  `expose` 引用不在册的模型、模型名不在在册全集；
+- 随包表缺失但用户文件合法 → 仍可只用用户文件（`source: "file"`），不会直接空模型面；
+- 缓存键是「路径 + mtime + 大小」：每请求 stat 一次，改完**立即生效**，不需要重启。
 
 ## 5. 与渠道目录的关系
 

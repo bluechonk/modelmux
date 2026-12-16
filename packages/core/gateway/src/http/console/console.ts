@@ -134,14 +134,33 @@ export interface UiSnapshot {
    * 模型级渠道偏好：每个对外模型「优先走哪家」。
    *
    * `channels` 是该模型的全部候选渠道（下拉的选项来源），`preferred` 为当前偏好
-   * （`null` = 自动选路）。偏好的渠道在候选里**置顶**，其余仍按剩余额度排在后面 ——
-   * 被偏好的渠道冷却 / 额度耗尽时自然顺延，不需要额外开关。
+   * （`null` = 自动选路）。偏好是**锁定**：该渠道可用时只发它，整家不可用才顺延。
    */
   model_prefs: Array<{
     model: string;
     channels: string[];
     preferred: string | null;
   }>;
+  /**
+   * 在册模型清单（设置页「模型」开关的数据源）：开放状态 + 供给渠道 + 规格。
+   *
+   * `exposed=false` 的模型客户端请求会 400，但随时可以在设置页打开；与
+   * `model_prefs` 分开是因为后者只覆盖多渠道供给的**已开放**模型。
+   */
+  model_registry: Array<{
+    model: string;
+    /** 对外开关状态（写进注册表 `expose`）。 */
+    exposed: boolean;
+    /** 当前是否有渠道能供给（渠道登录后自动变 true；与开关分开）。 */
+    available: boolean;
+    /** 注册表声明的供给渠道（cid），与运行态是否登录无关。 */
+    channels: string[];
+    contextWindow: number;
+    maxOutput: number;
+  }>;
+  /** 注册表来源与错误（用户文件损坏时界面要显式展示，否则模型面莫名变少）。 */
+  registry_source: "file" | "builtin";
+  registry_error: string | null;
   /**
    * 待回答的输入请求（渠道两步登录，如 loomy 的短信验证码）；`null` = 当前没有。
    *
@@ -196,6 +215,9 @@ export function emptySnapshot(): UiSnapshot {
     update: null,
     models: [],
     model_prefs: [],
+    model_registry: [],
+    registry_source: "builtin",
+    registry_error: null,
     login_input: null,
     channel_caps: {},
     theme_mode: "system",

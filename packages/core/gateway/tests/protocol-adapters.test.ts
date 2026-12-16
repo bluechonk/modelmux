@@ -18,7 +18,7 @@ import {
 import { responsesProtocol, translateResponsesRequest } from "../dist/http/protocol/responses.js";
 import { estimateInputTokens, estimateTextTokens } from "../dist/http/protocol/count-tokens.js";
 import { resolveInboundModel } from "../dist/pool/inbound-model.js";
-import { DESKTOP_ROLE_MODELS, canonicalOf } from "../dist/pool/model-family.js";
+import { canonicalOf, poolModelIds } from "../dist/pool/model-family.js";
 import * as paths from "../dist/runtime/paths.js";
 import type { AggregatedCompletion } from "../dist/http/wire/sse-stream.js";
 
@@ -626,8 +626,12 @@ describe("inbound model resolution", () => {
     assert.equal(resolveInboundModel("sn-deepseek-v4-1-flash-1017").target, null);
   });
 
-  it("Claude Desktop 角色名按固定表映射到池模型（labelOverride 不进请求体）", () => {
-    for (const [roleId, model] of DESKTOP_ROLE_MODELS) {
+  it("Claude Desktop 角色名映射到当前首个开放模型（labelOverride 不进请求体）", () => {
+    // 角色名是契约名（Anthropic 侧的真实模型名），目标模型由 `expose` 派生
+    const roles = ["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"];
+    const model = poolModelIds()[0];
+    assert.ok(model, "至少要有一个开放模型");
+    for (const roleId of roles) {
       const resolved = resolveInboundModel(roleId);
       assert.equal(resolved.target, model, `${roleId} 必须解析成 ${model}`);
       assert.equal(resolved.via, "desktop-role");
@@ -638,11 +642,8 @@ describe("inbound model resolution", () => {
     // 角色名不是家族名，但也不该被当成「随便什么 claude-* 都放行」
     assert.equal(resolveInboundModel("claude-opus-9-9").target, null);
     assert.equal(resolveInboundModel("claude-sonnet-4-5-20260101").target, null);
-    // 表里的目标必须都是家族模型：家族表增删时忘了同步这里，会以「无渠道供给」400
-    // 收场（报错理由误导排查方向），这一行把漂移挡在测试里
-    for (const [, model] of DESKTOP_ROLE_MODELS) {
-      assert.equal(canonicalOf(model), model, `${model} 必须是家族 canonical`);
-    }
+    // 目标必须是在册 canonical（派生值漂移时把问题挡在测试里）
+    assert.equal(canonicalOf(model), model, `${model} 必须是在册 canonical`);
   });
 
   it("家族外且非角色名 → target null + 400 文案", () => {

@@ -79,9 +79,10 @@
 | `usage` | 上游返回的 token 用量（含各家的缓存命中字段，逐渠道形态不同）；写入：收到 usage 帧（非流式为聚合后） |
 | `queued` | **进过上游排队**（收到排队帧并等待重试）。只在为真时写，缺省 = 没收到排队帧；写入：排队帧到达时（`noteQueued`） |
 | `ua` | 客户端 User-Agent（截断 160 字符）。**只在未知路径 404 上写**：`/api/hello` 这类幽灵探针只能靠它认领来源；写入：未知路径应答时（`noteRequestUa`） |
-| `route` | **选路快照**：`{ est, candidates[], attempts[], skipped[{cid,why}] }`；写入：候选解析完成时（`noteRequestRoute`） |
+| `attempt_errors` | **逐候选**的失败摘要 `[{cid,code,message}]`（最多 10 条）。它**不判请求成败** —— 顺延后成功的请求仍是 success；写入：换下一条候选之前（`noteAttemptError`） |
+| `route` | **选路快照**：`{ est, candidates[], attempts[], tried[], skipped[{cid,why}] }`；写入：候选解析完成时（`noteRequestRoute`），`tried` 在请求收尾时补写（`noteRequestTried`） |
 
-`route` 各字段：`est` 是输入估算 token，`candidates` 是全部候选顺序，`attempts` 是本次实际会试的，`skipped.why` 取 `auth` / `window` / `unauthorized` / `cooling`。路由只在内存里发生，落它是为了事后能查「这次走了哪家、为什么」。
+`route` 各字段：`est` 是输入估算 token，`candidates` 是全部候选顺序，`attempts` 是**计划**尝试的，`tried` 是**真正**发出过上游请求的（含换号重试），`skipped.why` 取 `auth` / `cred_error` / `window` / `messages` / `unauthorized` / `cooling`。路由只在内存里发生，落它是为了事后能查「这次走了哪家、为什么」。
 
 > `ttfbMs` 的语义是「**我们**什么时候开始回字节」，不是「上游什么时候开始吐字」：
 > 流式下两者几乎相同（收到首帧即转发），但**非流式下我们收完才写** —— 该值于是 ≈ `durationMs`，
@@ -446,7 +447,7 @@ mx status --json
 
 | `error` | 判定 | 动作 |
 | --- | --- | --- |
-| `unknown_model` | 模型名不在网关对外清单（家族表裸名） | `GET /v1/models` 核对；`mx model list` 看有货的渠道 |
+| `unknown_model` | 模型名不在网关对外清单（`expose` 里的裸名） | `GET /v1/models` 核对；设置页「模型」开关或 `mx model expose` 打开 |
 | `not_authenticated` / `upstream_unauthenticated` | 凭据缺失或失效 | `mx acct <cid>`、`mx login <cid>`；**不删凭据文件** |
 | `upstream_error` / `upstream_stream_failed` | 上游返回错误或流中断。流式下**零内容帧**（上游 200 却一个帧都没交付）也归此类：响应头挪到首次写出才落，因此能换下一条候选，全部候选都空流才终局 502 —— 不再把「200 空响应」递给客户端 | 用 `request_id` 查 `error.log` + `worker.log`，再对照该渠道 PROTOCOL |
 | `upstream_timeout` | 上游空闲超时 | 见 §2 第 4 行 |
@@ -537,4 +538,3 @@ mx status --json          # 顶层 stale_build 必须为 false
 | 无风控/协议错误 | `mx log --kind error --lines 20` 无该渠道新增条目 |
 
 单句回复只能证明连通，不能证明工具桥接可用 —— 网关验收必须跑完工具往返。
-

@@ -28,9 +28,9 @@
 │   ├── payload/<date>/          ← 请求正文抓取（恒开启，见 LOGGING.md §9）
 │   └── watchdog.log             ← 外部守护日志
 ├── pool-usage.json              ← 公共模型池的渠道账本（账单已用量 + 失败冷却）
-├── models.json                  ← **统一模型注册表**（对外模型 + 规格 + 上游 id 兜底映射）
-│                                   缺失/损坏时回落随包默认表；`MODELMUX_REGISTRY_FILE` 可整体改指向
-├── model-prefs.json             ← **模型级渠道偏好**（多渠道供给的对外模型「优先走哪家」，`null` = 自动选路）
+├── models.json                  ← **统一模型注册表**（在册全集 + `expose` 开关 + 规格 + 上游 id 映射）
+│                                   按条目覆盖随包表，缺失/损坏时回落随包默认表；`MODELMUX_REGISTRY_FILE` 可整体改指向
+├── model-prefs.json             ← **模型级渠道偏好**（多渠道供给的已开放模型「锁定走哪家」，`null` = 自动选路）
 │                                   由控制台「渠道偏好」下拉写入，见 POOL-ARCHITECTURE.md §2.4
 ├── model-catalog.json           ← **模型目录快照**（`/v1/models` 的数据源，含来源标记；见 MODEL-CATALOG.md）
 ├── codex-model-catalog.json     ← Codex 客户端的模型目录缓存（`mx model` 拉取后落盘）

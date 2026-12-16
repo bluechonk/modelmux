@@ -12,7 +12,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { channelCapabilities, type Channel } from "../../runtime/channel.js";
-import { getRequestLog, noteRequestError } from "../../runtime/log-store.js";
+import { getRequestLog, noteRequestError, noteRequestTried } from "../../runtime/log-store.js";
 import { apiKeyGuard } from "../../runtime/api-key.js";
 import { ROTATABLE_CODES, rotateExhaustedAccount } from "../../pool/account-rotate.js";
 import { resolveInboundModel } from "../../pool/inbound-model.js";
@@ -361,10 +361,15 @@ async function dispatchChat(
         opts.logger(`account rotation skipped (${candidate.cid}): ${rotated.reason}`);
       }
     }
-    if (result.kind === "done") return;
+    if (result.kind === "done") {
+      // 真正试过哪几家（计划里的 `attempts` 可能比实际多）：顺延行为事后要能复盘
+      noteRequestTried(res, tried);
+      return;
+    }
     lastError = result.error;
   }
 
+  noteRequestTried(res, tried);
   opts.logger(`all pool candidates failed (${route.target}, tried ${tried.join(", ")})`);
   const final = lastError ?? {
     status: 502,

@@ -18,7 +18,7 @@ import * as poolUsage from "../dist/pool/pool-usage.js";
 import { canonicalModelId, POOL_MODELS, POOL_MODEL_META, poolCandidates } from "../dist/pool/pool-targets.js";
 import { setPreferredChannel } from "../dist/pool/model-prefs.js";
 import { resolvePoolModel } from "../dist/pool/model-pool.js";
-import { canonicalOf, isPoolModel } from "../dist/pool/model-family.js";
+import { canonicalOf, isClientModelId, isPoolModel } from "../dist/pool/model-family.js";
 
 let root = "";
 let savedRoot: string | undefined;
@@ -91,8 +91,10 @@ describe("2. 模型家族：canonical 归并 + 别名", () => {
     assert.equal(canonicalOf("sn-deepseek-v4-1-flash"), "deepseek-v4.1-flash");
     assert.equal(canonicalOf("DeepSeek-V4-Flash-Official"), null, "v4-flash 已移出家族");
     assert.equal(canonicalOf("deepseek-v4-pro"), null);
-    assert.equal(canonicalOf("glm-5.3-flash"), null, "glm 已移出对外家族");
-    assert.equal(canonicalOf("GLM-5.3-Flash"), null, "glm 已移出对外家族");
+    // glm 仍在**在册全集**里（渠道目录还在供它），但默认不开放：客户端名判定要看 expose
+    assert.equal(canonicalOf("glm-5.3-flash"), "glm-5.3-flash");
+    assert.equal(canonicalOf("GLM-5.3-Flash"), "glm-5.3-flash");
+    assert.equal(isClientModelId("glm-5.3-flash"), false, "未开放的模型客户端请求要 400");
   });
 
   it("deepseek-flash 是 deepseek-v4.1-flash 的别名（互为同一代模型）", () => {
@@ -140,8 +142,11 @@ describe("3. poolCandidates：跨渠道收集（按账号池剩余额度降序�
     // 池内归一仍认渠道侧写法（目录里写 deepseek-flash 的渠道照样进候选）；客户端能不能用
     // 这个名字是另一层（`isClientModelId`，见 inbound-model）
     assert.deepEqual(poolCandidates("deepseek-flash"), poolCandidates("deepseek-v4.1-flash"));
-    // 家族外 / 没人供给的 → 空
-    assert.deepEqual(poolCandidates("glm-5.3-flash"), [], "glm 已移出对外家族");
+    // 在册但未开放的模型：候选按注册表声明解析（qwenworkcn 桩在册，故入候选），
+    // 客户端能不能用由 expose 决定 —— 这两层分开，池层不看开关。
+    assert.deepEqual(poolCandidates("glm-5.3-flash").map((c) => c.cid), ["qwenworkcn"]);
+    assert.equal(isClientModelId("glm-5.3-flash"), false);
+    // 不在册 / 没人供给的 → 空
     assert.deepEqual(poolCandidates("glm-5.3-flashx"), [], "x 后缀是另一个型号");
     assert.deepEqual(poolCandidates("deepseek-v4-pro"), [], "v4-pro 已移出家族");
   });

@@ -227,11 +227,17 @@ describe("model spec：聚合 + 全局规格 + 逐渠道", () => {
     assert.ok(r.out.includes("渠道（按账号池剩余额度降序）"), r.out);
   });
 
-  it("家族外模型名 → 明确报未知并列出可用模型", async () => {
-    // 家族只剩一个模型，无法再构造「在家族内但无渠道供给」的现场；
-    // 改为守住另一半：家族外名字必须明确报未知，而不是静默给出空规格。
+  it("在册未开放的模型仍可查规格（不对外，但规格是本地事实）", async () => {
     setChannel(makeChannel("alpha"));
     const r = await run(["model", "spec", "kimi-k3.1-pro"]);
+    assert.equal(r.code, 0, r.err);
+    assert.ok(r.out.includes("kimi-k3.1-pro"), r.out);
+  });
+
+  it("家族外模型名 → 明确报未知并列出可用模型", async () => {
+    // 守住另一半：不在册的名字必须明确报未知，而不是静默给出空规格。
+    setChannel(makeChannel("alpha"));
+    const r = await run(["model", "spec", "qwen3.8-flash"]);
     assert.equal(r.code, 2, r.err);
     assert.ok(r.err.includes("未知模型"), r.err);
     assert.ok(r.err.includes("deepseek-v4.1-flash"), "应列出可用模型");

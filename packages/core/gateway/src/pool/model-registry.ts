@@ -1,19 +1,21 @@
 /**
- * 统一模型注册表（`<root>/models.json`）：卖哪几个模型、各家上游怎么叫、规格多少。
+ * 统一模型注册表（`<root>/models.json`）：**在册全集** + 对外开关 + 各家上游怎么叫 + 规格。
  *
  * 一份文件承载规格、供给范围、上游 id 映射三件事；**不按渠道拆分** —— 规格是产品
  * 决策，拆开后同一模型会出现十几个不同数字，聚合值与实际能不能跑无关（2026-11-08
  * 实测 traecn 上游不返回输出上限，报出的 65,536 是共享层兜底常量）。
  *
- * 落点见 docs/STORAGE-CONVENTION.md；字段契约见 docs/CONTRACT-TS.md §4.1。
+ * 分层：本文件是模型名的**唯一数据源**（随包表 = 在册全集，用户文件 = 规格覆盖 + `expose`
+ * 开关）；`model-family.ts` 只做派生视图。落点见 docs/STORAGE-CONVENTION.md，
+ * 字段契约与合并语义见 docs/CONTRACT-TS.md §4.1、docs/MODEL-CATALOG.md。
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { POOL_EXPOSED_IDS, POOL_MODEL_IDS, canonicalOf } from "./model-family.js";
 import { rootFile } from "../runtime/paths.js";
+import { writeAtomicFile } from "../runtime/secret-file.js";
 
 /** 渠道级条目：上游 slug 之外可以声明**该渠道的上下文窗口**（与模型级不同时）。 */
 export interface RegistryChannelEntry {
@@ -41,11 +43,26 @@ export interface RegistryModel {
   inputModalities: string[];
   /** 渠道 cid → 该渠道的上游条目（slug + 可选的渠道级窗口）。 */
   channels: Record<string, RegistryChannelSpec>;
+  /**
+   * 渠道目录里的**等价写法**（如 workbuddy 的 `deepseek-flash`）。
+   *
+   * 只参与「目录条目 → 规范名」的归并，**不对客户端开放**（见 `isClientModelId`）。
+   * 跟着数据走而不是写进代码：放开一个模型时别名一并生效，否则候选会漏家。
+   */
+  aliases?: string[];
+  /** `/v1/models` 的 `owned_by`（厂商标识，展示用）；缺省回落 `modelmux`。 */
+  owner?: string;
 }
 
 /** 注册表文件结构。 */
 export interface ModelRegistry {
   version: 1;
+  /**
+   * 对外**开放**的模型（顺序即 `/v1/models` 与控制台的展示顺序）。
+   *
+   * 在册全集里的子集：用户只动这个开关，不动规格（见 docs/CONTRACT-TS.md §4.1）。
+   */
+  expose: string[];
   models: Record<string, RegistryModel>;
 }
 
@@ -66,9 +83,9 @@ export function modelRegistryPath(): string {
 /** 一次读取的结果：表本体 + 来源（诊断用）。 */
 export interface RegistryLoad {
   registry: ModelRegistry;
-  /** `file` = 读到了磁盘文件；`builtin` = 文件缺失/损坏，用了随包默认表。 */
+  /** `file` = 用户文件参与合并；`builtin` = 只有随包默认表。 */
   source: "file" | "builtin";
-  /** 读文件失败时的原因（`source: "builtin"` 时存在）。 */
+  /** 用户文件读失败 / 不合法时的原因（此时整份回落随包表）。 */
   error?: string;
 }
 
@@ -106,24 +123,48 @@ function parseModel(value: unknown): RegistryModel | null {
     }
     return null;
   }
-  return { contextWindow, maxOutput, inputModalities, channels };
+  const aliasesRaw = row["aliases"];
+  let aliases: string[] | undefined;
+  if (aliasesRaw !== undefined) {
+    if (!Array.isArray(aliasesRaw) || aliasesRaw.some((a) => typeof a !== "string" || a.trim() === "")) return null;
+    aliases = (aliasesRaw as string[]).map((a) => a.trim());
+  }
+  const owner = row["owner"];
+  if (owner !== undefined && (typeof owner !== "string" || owner.trim() === "")) return null;
+  return {
+    contextWindow,
+    maxOutput,
+    inputModalities,
+    channels,
+    ...(aliases === undefined ? {} : { aliases }),
+    ...(typeof owner === "string" ? { owner } : {}),
+  };
 }
 
-/**
- * 解析整份 `{version, models}` 文档；任一模型不合法或不在家族表内就整体判失败。
- */
-function parseRegistry(doc: unknown): ModelRegistry | null {
+/** 一份文档里我们关心的两个字段（`models` 可缺省 = 只写开关的覆盖文件）。 */
+interface ParsedDoc {
+  models: Record<string, RegistryModel>;
+  expose?: string[];
+}
+
+/** 解析 `{version, expose, models}`；任一模型不合法就整份判失败。 */
+function parseDoc(doc: unknown): ParsedDoc | null {
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
   const rowsRaw = (doc as Record<string, unknown>)["models"];
-  if (!rowsRaw || typeof rowsRaw !== "object" || Array.isArray(rowsRaw)) return null;
+  if (rowsRaw !== undefined && (!rowsRaw || typeof rowsRaw !== "object" || Array.isArray(rowsRaw))) return null;
   const models: Record<string, RegistryModel> = {};
-  for (const [id, value] of Object.entries(rowsRaw as Record<string, unknown>)) {
+  for (const [id, value] of Object.entries((rowsRaw ?? {}) as Record<string, unknown>)) {
     const row = parseModel(value);
-    const canonical = row ? canonicalOf(id) : null;
-    if (!row || !canonical) return null;
-    models[canonical] = row;
+    if (!row) return null;
+    models[id] = row;
   }
-  return { version: 1, models };
+  const exposeRaw = (doc as Record<string, unknown>)["expose"];
+  let expose: string[] | undefined;
+  if (exposeRaw !== undefined) {
+    if (!Array.isArray(exposeRaw) || exposeRaw.some((v) => typeof v !== "string" || v.trim() === "")) return null;
+    expose = (exposeRaw as string[]).map((v) => v.trim());
+  }
+  return { models, ...(expose === undefined ? {} : { expose }) };
 }
 
 /**
@@ -133,21 +174,21 @@ function parseRegistry(doc: unknown): ModelRegistry | null {
  *     表由 bundle 步骤复制到同目录 → 同级
  *
  * 默认表是**数据文件**而不是代码字面量：共享层禁止硬编码厂商模型名
- * （`scripts/verify-contract.mjs` 强制，唯一落点是 `pool/model-family.ts`），
- * 上游 id 映射（`sn-deepseek-v4-1-flash-1017`、`gfmodel` 等）属于渠道知识，
- * 更该跟着数据走 —— 换渠道实现时改文件即可，不必动代码。
+ * （`scripts/verify-contract.mjs` 强制）。上游 id 映射（`sn-deepseek-v4-1-flash-1017`、
+ * `deepseek-flash` 等）属于渠道知识，更该跟着数据走 —— 换渠道实现时改文件即可。
  */
 function bundledDefaultCandidates(): string[] {
   const here = dirname(fileURLToPath(import.meta.url));
   return [join(here, "models.json"), join(here, "..", "..", "models.json")];
 }
 
-/** 随包默认表；读不到为 `null`（此时缺文件 = 空模型池，不猜）。 */
-const DEFAULT_REGISTRY: ModelRegistry | null = (() => {
+/** 随包**在册全集**（模型名与别名的静态来源）；读不到为 `null`。 */
+const BUNDLED: ModelRegistry | null = (() => {
   for (const path of bundledDefaultCandidates()) {
     try {
-      const parsed = parseRegistry(JSON.parse(readFileSync(path, "utf8")));
-      if (parsed) return parsed;
+      const doc = parseDoc(JSON.parse(readFileSync(path, "utf8")));
+      if (!doc || Object.keys(doc.models).length === 0) continue;
+      return { version: 1, expose: doc.expose ?? Object.keys(doc.models), models: doc.models };
     } catch {
       // 换下一个候选路径
     }
@@ -156,52 +197,187 @@ const DEFAULT_REGISTRY: ModelRegistry | null = (() => {
 })();
 
 /**
- * 读注册表。文件缺失或损坏时回落**随包默认表**，**不抛错**。
+ * 宽松归一化：只处理**跨渠道等价写法**，不剥厂商路径段。
  *
- * 不缓存：文件是用户可改的静态配置，改完重启即生效；一次请求只读一次盘（几 KB），
- * 比起「缓存导致改完不生效」更值得。
+ * 顺序有讲究：先小写、去渠道包装前缀（`sn-` 等），再把「数字-数字」的连字符转点
+ * （`v4-1` → `v4.1`），最后去尾部修饰（`-official` / 4 位日期 / `-latest`）。
+ * 反过来会把 `deepseek-v4-flash-0731` 里的版本段误当成修饰。
  */
-export function loadModelRegistry(): RegistryLoad {
-  const fallback = DEFAULT_REGISTRY;
-  if (!fallback) {
+export function normalizeModelId(id: string): string {
+  let out = id.trim().toLowerCase();
+  for (const prefix of ["sn-", "z-ai-", "bytedance-"]) {
+    if (out.startsWith(prefix)) {
+      out = out.slice(prefix.length);
+      break;
+    }
+  }
+  out = out.replace(/(\d)-(\d)/g, "$1.$2");
+  out = out.replace(/-official$/, "").replace(/-\d{4}$/, "").replace(/-latest$/, "");
+  return out;
+}
+
+/** 规范名 + 全部别名 → 规范名（归一化键）。 */
+function buildNameIndex(models: Record<string, RegistryModel>): Map<string, string> {
+  const index = new Map<string, string>();
+  for (const [canonical, row] of Object.entries(models)) {
+    index.set(normalizeModelId(canonical), canonical);
+    for (const alias of row.aliases ?? []) {
+      // 先到先得：规范名与别名撞车时保留规范名
+      const key = normalizeModelId(alias);
+      if (!index.has(key)) index.set(key, canonical);
+    }
+  }
+  return index;
+}
+
+/** 合并结果 + 名字索引（索引不对外暴露，`canonicalOf` 用）。 */
+interface Snapshot extends RegistryLoad {
+  names: Map<string, string>;
+}
+
+/** 随包表本身（未合并）→ 快照，用于「用户文件不存在 / 损坏」的回落。 */
+function bundledSnapshot(error?: string): Snapshot {
+  if (!BUNDLED) {
     return {
-      registry: { version: 1, models: {} },
+      registry: { version: 1, expose: [], models: {} },
       source: "builtin",
-      error: "随包默认表缺失或损坏",
+      error: error ?? "随包默认表缺失或损坏",
+      names: new Map(),
     };
   }
-  const path = modelRegistryPath();
-  if (!existsSync(path)) return { registry: fallback, source: "builtin" };
+  return {
+    registry: BUNDLED,
+    source: "builtin",
+    ...(error === undefined ? {} : { error }),
+    names: buildNameIndex(BUNDLED.models),
+  };
+}
+
+/**
+ * 用户文件 → 合并快照。
+ *
+ * 合并语义（docs/CONTRACT-TS.md §4.1）：
+ *   - `models`：**按模型条目覆盖**随包表（同一 key 的规格 / 渠道映射以用户为准），
+ *     未提到的模型照旧在册 —— 旧版整表副本（只抄了当时开放的型号）不会把后来新增的
+ *     在册模型挡掉。别名取并集：用户覆盖条目时不会静默丢掉目录里的等价写法。
+ *   - `expose`：整字段覆盖（开关就是开关，不做并集 —— 用户能关掉模型）。
+ *   - 任一字段不合法 → 整份回落随包表并带上 `error`（不猜、不修补）。
+ */
+function buildSnapshot(path: string): Snapshot {
+  if (!existsSync(path)) return bundledSnapshot();
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
   } catch (err) {
-    return { registry: fallback, source: "builtin", error: String(err) };
+    return bundledSnapshot(String(err));
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    return { registry: fallback, source: "builtin", error: `不是合法 JSON：${String(err)}` };
+    return bundledSnapshot(`不是合法 JSON：${String(err)}`);
   }
-  const registry = parseRegistry(parsed);
-  if (!registry) {
-    return { registry: fallback, source: "builtin", error: "注册表字段不合法，已用随包默认表" };
+  const doc = parseDoc(parsed);
+  if (!doc) return bundledSnapshot("注册表字段不合法，已用随包默认表");
+
+  const baseModels = BUNDLED?.models ?? {};
+  const baseIndex = buildNameIndex(baseModels);
+  const models: Record<string, RegistryModel> = { ...baseModels };
+  for (const [rawId, row] of Object.entries(doc.models)) {
+    const key = normalizeModelId(rawId);
+    const canonical = BUNDLED ? baseIndex.get(key) : key;
+    if (canonical === undefined) {
+      return bundledSnapshot(`"${rawId}" 不在在册全集里（可用模型见随包 models.json）`);
+    }
+    const prev = models[canonical];
+    const aliases = [...new Set([...(prev?.aliases ?? []), ...(row.aliases ?? [])])];
+    // `owner` 与别名同属产品元数据：用户覆盖条目时没写就沿用随包值，
+    // 否则 `/v1/models` 的 `owned_by` 会静默回落成 `modelmux`（伪厂商标识）。
+    const owner = row.owner ?? prev?.owner;
+    models[canonical] = {
+      ...row,
+      ...(owner === undefined ? {} : { owner }),
+      ...(aliases.length === 0 ? {} : { aliases }),
+    };
   }
-  return { registry, source: "file" };
+  const names = buildNameIndex(models);
+  const rawExpose = doc.expose ?? BUNDLED?.expose ?? Object.keys(models);
+  const expose: string[] = [];
+  for (const entry of rawExpose) {
+    const canonical = names.get(normalizeModelId(entry));
+    if (canonical === undefined) {
+      return bundledSnapshot(`expose 里的 "${entry}" 不在在册全集里`);
+    }
+    if (!expose.includes(canonical)) expose.push(canonical);
+  }
+  return { registry: { version: 1, expose, models }, source: "file", names };
 }
 
-/** 注册表里的模型 id（按家族表顺序，只列注册表里真有的）。 */
+/**
+ * 快照缓存：以「路径 + mtime + 大小」为键。
+ *
+ * `loadModelRegistry()` 被选路每请求调用，而 `canonicalOf()` 在候选收集里按目录条目反复
+ * 调用 —— 每次都读盘解析是不必要的。stat 一次（微秒级）就够判断「文件有没有变」，
+ * 改完仍然立刻生效（不需要重启）；自己写盘后主动失效，避免同毫秒内 mtime 不变。
+ */
+let cache: { path: string; stamp: string; snapshot: Snapshot } | null = null;
+
+/** 让下一次读取重新解析（自己写盘后调用；测试也可用）。 */
+export function invalidateModelRegistry(): void {
+  cache = null;
+}
+
+function stampOf(path: string): string {
+  try {
+    const st = statSync(path);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return "missing";
+  }
+}
+
+function snapshot(): Snapshot {
+  const path = modelRegistryPath();
+  const stamp = stampOf(path);
+  if (cache && cache.path === path && cache.stamp === stamp) return cache.snapshot;
+  const next = buildSnapshot(path);
+  cache = { path, stamp, snapshot: next };
+  return next;
+}
+
+/** 读注册表（合并后的视图）。文件缺失 / 损坏时回落**随包默认表**，不抛错。 */
+export function loadModelRegistry(): RegistryLoad {
+  const { registry, source, error } = snapshot();
+  return { registry, source, ...(error === undefined ? {} : { error }) };
+}
+
+/** 注册表里的**全部在册模型**（含未开放的），按随包表顺序。 */
 export function registryModelIds(): string[] {
-  const { registry } = loadModelRegistry();
-  return POOL_MODEL_IDS.filter((id) => registry.models[id] !== undefined);
+  return Object.keys(snapshot().registry.models);
+}
+
+/** **对外开放**的模型（`expose` 顺序即展示顺序）。 */
+export function poolModelIds(): string[] {
+  return [...snapshot().registry.expose];
+}
+
+/**
+ * 对外 id / 渠道目录名 → 规范模型名；不是在册模型返回 `null`。
+ *
+ * 大小写不敏感，渠道包装前缀与版本号写法归一（`sn-deepseek-v4-1-flash-1017`、
+ * `DeepSeek-V4-Flash-Official`）。别名（`deepseek-flash`）也能归到规范名 ——
+ * 但它**不对客户端开放**（那条判断在 `isClientModelId`）。
+ */
+export function canonicalOf(id: string): string | null {
+  const names = snapshot().names;
+  return names.get(normalizeModelId(id)) ?? null;
 }
 
 /** 某模型的声明；不在注册表里返回 `undefined`。 */
 export function registryModelOf(model: string): RegistryModel | undefined {
   const canonical = canonicalOf(model);
   if (!canonical) return undefined;
-  return loadModelRegistry().registry.models[canonical];
+  return snapshot().registry.models[canonical];
 }
 
 /** 提供某模型（规范名）的渠道 cid 列表。 */
@@ -240,19 +416,55 @@ export function channelContextWindowOf(model: string, cid: string): number | und
 }
 
 /**
- * 某渠道供哪些对外模型（`[对外名, 上游名]` 对），按家族表顺序。
+ * 某渠道供哪些**对外开放**的模型（`[对外名, 上游名]` 对），按 `expose` 顺序。
  *
  * 给 `mx model <cid>` 与控制台渠道行用：供给范围以**注册表**为准，不再读渠道目录 ——
  * 渠道那份 `models.json` 已取消（见 docs/MODEL-CATALOG.md），全新安装下没有可读的表。
  */
 export function exposedIdsForChannel(cid: string): Array<[model: string, upstream: string]> {
-  const { registry } = loadModelRegistry();
   const out: Array<[string, string]> = [];
-  for (const id of POOL_EXPOSED_IDS) {
-    const row = registry.models[id];
-    if (!row) continue;
+  for (const id of poolModelIds()) {
     const upstream = upstreamIdOf(id, cid);
     if (upstream !== undefined) out.push([id, upstream]);
   }
   return out;
+}
+
+/**
+ * 写用户注册表的 `expose`（设置页 / `mx model expose` 的落盘点）。
+ *
+ * 只改开关，不动规格：用户文件里已有的 `models` 原样保留（用户自己的规格覆盖），
+ * 没有 `models` 时只写 `{version, expose}` —— 规格继续用随包表。
+ * 返回值是写入后的开放清单（按在册顺序）。
+ */
+export function setExposedModel(model: string, exposed: boolean): string[] {
+  const canonical = canonicalOf(model);
+  if (!canonical) throw new Error(`unknown model ${model}`);
+  const current = poolModelIds();
+  const set = new Set(current);
+  if (exposed) set.add(canonical);
+  else set.delete(canonical);
+  const next = registryModelIds().filter((id) => set.has(id));
+  if (next.length === 0) throw new Error("至少要开放一个模型（关掉最后一个会让模型面为空）");
+  if (next.length === current.length && next.every((id, i) => id === current[i])) return next;
+
+  const path = modelRegistryPath();
+  let doc: Record<string, unknown> = { version: 1, expose: next };
+  if (existsSync(path)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(path, "utf8"));
+    } catch (err) {
+      // 写回去会覆盖坏文件：宁可报错让用户先修，也不静默丢内容
+      throw new Error(`注册表文件不是合法 JSON，先修复再改开关：${String(err)}`);
+    }
+    const models = (parsed as Record<string, unknown> | null)?.["models"];
+    if (models !== undefined && (typeof models !== "object" || models === null || Array.isArray(models))) {
+      throw new Error("注册表文件的 models 字段不是对象，先修复再改开关");
+    }
+    if (models !== undefined) doc = { version: 1, expose: next, models };
+  }
+  writeAtomicFile(path, `${JSON.stringify(doc, null, 2)}\n`, 0o600);
+  invalidateModelRegistry();
+  return next;
 }

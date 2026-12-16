@@ -205,7 +205,7 @@ function LogDetail({ entry }: { entry: AccessLogEntry }): ReactElement {
             {/* 候选顺序与剔除原因是选路的全部事实；不展示等于「为什么这次走了这家」无从查证 */}
             <span className="tabular">
               输入估算 {entry.route.est > 0 ? `${formatCount(entry.route.est)} tokens` : "-"} · 候选{" "}
-              {entry.route.candidates.length} · 试 {entry.route.attempts.join(" → ") || "-"}
+              {entry.route.candidates.length} · 试 {(entry.route.tried ?? entry.route.attempts).join(" → ") || "-"}
             </span>
             {entry.route.skipped.length > 0 && (
               <span className="tabular text-ink-faint">

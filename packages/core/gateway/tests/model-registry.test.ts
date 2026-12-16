@@ -14,9 +14,11 @@ import { after, before, describe, it } from "node:test";
 const {
   loadModelRegistry,
   modelRegistryPath,
+  poolModelIds,
   providersOf,
   registryModelIds,
   registryModelOf,
+  setExposedModel,
   upstreamIdOf,
 } = await import("../dist/pool/model-registry.js");
 
@@ -51,7 +53,7 @@ describe("统一模型注册表", () => {
     }
   });
 
-  it("读到文件 → source 标 file，规格原样返回", () => {
+  it("读到文件 → source 标 file，规格按条目覆盖、在册全集不变", () => {
     writeRegistry({
       version: 1,
       models: {
@@ -67,8 +69,9 @@ describe("统一模型注册表", () => {
     assert.equal(source, "file");
     assert.equal(registry.models["deepseek-v4.1-flash"]?.contextWindow, 1_000_000);
     assert.equal(registry.models["deepseek-v4.1-flash"]?.maxOutput, 100_000);
-    // 只登记了一个型号时，池里就只有它
-    assert.deepEqual(registryModelIds(), ["deepseek-v4.1-flash"]);
+    // 用户文件只覆盖了一个型号：在册全集仍是随包表那三款，开放范围默认只有 deepseek
+    assert.deepEqual(registryModelIds(), ["deepseek-v4.1-flash", "glm-5.3-flash", "kimi-k3.1-pro"]);
+    assert.deepEqual(poolModelIds(), ["deepseek-v4.1-flash"]);
   });
 
   it("上游 id 映射逐渠道独立（同一模型在不同渠道叫不同名字）", () => {
@@ -107,7 +110,19 @@ describe("统一模型注册表", () => {
       },
     });
     assert.deepEqual(providersOf("deepseek-v4.1-flash"), ["qwenworkcn"]);
-    assert.deepEqual(providersOf("glm-5.3-flash"), [], "glm 已移出对外家族");
+    // 覆盖条目的 channels 整段生效（用户可自己收窄供给）
+    writeRegistry({
+      version: 1,
+      models: {
+        "glm-5.3-flash": {
+          contextWindow: 200_000,
+          maxOutput: 32_000,
+          inputModalities: ["text"],
+          channels: { qwenworkcn: "glm-5.3-flash" },
+        },
+      },
+    });
+    assert.deepEqual(providersOf("glm-5.3-flash"), ["qwenworkcn"]);
   });
 
   it("字段不合法 → 整份表判损坏，回落随包默认（不猜、不修补）", () => {
@@ -165,8 +180,30 @@ describe("统一模型注册表", () => {
 
   it("registryModelOf 对未知型号返回 undefined", () => {
     writeRegistry({ version: 1, models: {} });
-    assert.equal(registryModelOf("glm-5.3-flash"), undefined);
     assert.equal(registryModelOf("no-such-model"), undefined);
+  });
+
+  it("expose 开关：写用户文件、立即生效、不许关空", () => {
+    // 从「没有用户文件」开始：写盘内容应该只有开关，不复制随包整表
+    rmSync(modelRegistryPath(), { force: true });
+    assert.deepEqual(poolModelIds(), ["deepseek-v4.1-flash"]);
+    assert.deepEqual(setExposedModel("glm-5.3-flash", true), ["deepseek-v4.1-flash", "glm-5.3-flash"]);
+    assert.deepEqual(poolModelIds(), ["deepseek-v4.1-flash", "glm-5.3-flash"]);
+    // 写盘内容只有开关（未自定义规格时不复制整表）
+    const written = JSON.parse(readFileSync(modelRegistryPath(), "utf8")) as { models?: unknown };
+    assert.equal(written.models, undefined);
+    assert.deepEqual(setExposedModel("glm-5.3-flash", false), ["deepseek-v4.1-flash"]);
+    assert.throws(() => setExposedModel("deepseek-v4.1-flash", false), /至少要开放一个模型/);
+    // 未知模型（别名可以，家族外不行）
+    assert.deepEqual(setExposedModel("deepseek-flash", true), ["deepseek-v4.1-flash"]);
+    assert.throws(() => setExposedModel("nope", true), /unknown model/);
+  });
+
+  it("expose 里出现不在册的型号 → 整份回落随包表并报错", () => {
+    writeRegistry({ version: 1, expose: ["deepseek-v4.1-flash", "nope"], models: {} });
+    const { source, error } = loadModelRegistry();
+    assert.equal(source, "builtin");
+    assert.match(error ?? "", /nope/);
   });
 
   it("随包默认表本身可被正常解析（构建产物没被改坏）", () => {

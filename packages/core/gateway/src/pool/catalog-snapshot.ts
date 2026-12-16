@@ -19,7 +19,7 @@ function toEntry(id: string, meta: PoolModelMeta): CatalogEntry {
   return {
     id,
     name: meta.name,
-    // 厂商归家族表（`ownerOf`）；渠道归属不在这里体现（渠道在请求日志里另记）
+    // 厂商归注册表条目（`ownerOf`）；渠道归属不在这里体现（渠道在请求日志里另记）
     owned_by: ownerOf(id),
     context_window: meta.contextWindow,
     max_output_tokens: meta.maxOutputTokens,

@@ -70,7 +70,7 @@ modelmux/                      ← 仓库根 = 工作区根
 > 参考实现清单；**每渠道只有一份 md**）。
 
 > **一个渠道 = 一个池子**：渠道 `catalog` 提供模型，共享层的**公共模型池**只把
-> **对外模型家族**以**裸模型名**对外暴露（见 §4 与 [POOL-ARCHITECTURE.md](./POOL-ARCHITECTURE.md)）。
+> **对外开放的模型**以**裸模型名**对外暴露（见 §4 与 [POOL-ARCHITECTURE.md](./POOL-ARCHITECTURE.md)）。
 > 账号池见同文档 §3。
 
 表外任何 `src/*.ts`（`server.ts` / `daemon.ts` / `paths.ts` / `sse-stream.ts` …）都是旧副本残留，应删除。
@@ -120,6 +120,9 @@ modelmux/                      ← 仓库根 = 工作区根
 约束：
 
 - 渠道源码保持全静态 ESM import（无运行时动态加载渠道包），bundle 才能收干净；
+- 统一模型注册表由 bundle 步骤复制到 `dist/models.json`，`packages/cli/package.json`
+  的 `files` 必须包含它（发布包漏项会让 `/v1/models` 恒为空，`npm run verify:pack` 守这条）；
+  源表缺失时构建**直接失败**，不静默发出残缺包；
 - 各渠道包根的 `models.json` 随包快照由 **bundle 步骤按 cid 复制**到 `dist/models/<cid>.json`
   （渠道侧经共享层的 `bundledSnapshotPath()` 找到它；**不是** esbuild 插件内联 ——
   机制与理由见 §5.4）；
@@ -218,48 +221,44 @@ interface Channel {
 
 ## 4. 模型池策略
 
-### 4.1 对外 id：模型家族裸模型名
+### 4.1 对外 id：注册表在册全集 + `expose` 开关
 
-两份数据源是 `model-family.ts` 与 `model-registry.ts`。
+数据源只有一份：`packages/core/gateway/models.json`（随包表 = **在册全集**）；
+用户文件 `<root>/models.json` 覆盖条目规格，并用顶层 `expose` 决定对外开放哪些。
+`pool/model-family.ts` 只做派生视图，代码侧不持有任何模型名（`scripts/verify-contract.mjs` 强制）。
 
-网关对外只做**家族表里声明的模型**，id 形态是**裸模型名**（表见
-[POOL-ARCHITECTURE.md](./POOL-ARCHITECTURE.md) §2）。客户端只认对外名单里的名字：
-渠道侧等价写法（如 `deepseek-flash`）不在名单里，写了就是 400。
-家族表（对外 id、canonical 归并、`owned_by`）声明在
-`packages/core/gateway/src/pool/model-family.ts` —— 共享层**唯一**允许出现模型名的地方
-（由 `scripts/verify-contract.mjs` 强制）。
-
-- **规格与上游 id 由统一注册表声明**（`<root>/models.json`，实现
-  `pool/model-registry.ts`）：`contextWindow` / `maxOutput` 是对外报值，`channels` 段是
-  **上游 id 映射的兜底**，条目为纯 slug 字符串或 `{ slug, contextWindow? }`（渠道级窗口，
-  缺省回落模型级）—— 选路时输入估算超过渠道级窗口的候选被跳过（见
-  [POOL-ARCHITECTURE.md §2.4](./POOL-ARCHITECTURE.md)）。`/v1/models` 直接读它返回，
-  不再聚合各渠道目录。文件契约见 [MODEL-CATALOG.md](./MODEL-CATALOG.md)；
-  整份表要么全用、要么全弃（回落随包默认表）。
+- **公开面 = `expose` ∩ 在册**：`/v1/models` 与客户端可请求名都读 `poolModelIds()`；
+  默认 `expose` 只有 `deepseek-v4.1-flash`。放开 / 收回用设置页「模型」开关或
+  `mx model expose|unexpose <模型名>`，写用户文件 `expose`，改完**立即生效**（注册表按
+  mtime 失效，不需要重启）。
+- **规格与上游 id**：`contextWindow` / `maxOutput` 是对外报值；`channels` 是上游 id 映射
+  兜底，条目为纯 slug 或 `{ slug, contextWindow? }`（渠道级窗口缺省回落模型级）。
+  `aliases` 是渠道目录里的等价写法（只用于归一，**不对客户端开放**），`owner` 是 `owned_by`。
+- **合并语义**：用户文件 `models` **按条目覆盖**随包表（未提到的型号照旧在册），
+  `aliases` / `owner` 缺省沿用随包值；`expose` 整字段覆盖。任一字段不合法 → 整份回落
+  随包表，原因进 `/v1/models` 的 `registry_error`。
 - **渠道由网关挑**：候选 = 渠道目录 `exposedIds()` 现算 ∪ 注册表 `channels` 声明兜底，
   且当前已注册；经 `capabilities.queue`、`priorityTier`（硬档位）与剩余额度排序（见
-  [POOL-ARCHITECTURE.md §2.4](./POOL-ARCHITECTURE.md)）；客户端请求里不带渠道前缀。
-- **匹配**：请求名走别名与大小写归一后**精确相等**；别名组内互相命中。
-- **拒绝**：家族外的名字、家族内但没有任何渠道供给的 → `400 unknown_model`；
-  候选渠道全都没登录 → `503 not_authenticated`。
+  [POOL-ARCHITECTURE.md §2.4](./POOL-ARCHITECTURE.md)）。
+- **匹配**：请求名归一后**精确等于**在册 canonical；别名不是客户端名。
+- **拒绝**：不在 `expose` 里的名字 → `400 unknown_model`；候选渠道全没登录 → `503 not_authenticated`。
 
 > 渠道不再由请求方指定 —— 「哪家出」是网关的调度决策（档位 → 剩余额度 → 冷却 → 顺延）。
 
 #### 4.1.1 Claude Desktop 角色名
 
-映射表是 `DESKTOP_ROLE_MODELS`。
+映射由 `model-family.ts::desktopRoleModel()` 提供。
 
 Claude Desktop 直连网关时只会发 `claude-sonnet-4-5` / `claude-opus-4-5` / `claude-haiku-4-5`
 这类**真实 Anthropic 模型名**：它的 `inferenceModels[].name` 必须过校验器，自造名、
 斜杠与点号都会被整组拒收；`labelOverride` 只改菜单显示名、**不进请求体**。
-`model-family.ts` 的 `DESKTOP_ROLE_MODELS` 声明这三者到池模型的固定映射，
-入站解析（`resolveInboundModel`）读这份表。
+三个角色名都映射到**当前 `expose` 的第一个模型**，入站解析（`resolveInboundModel`）读它。
 
-- 映射是**固定表**，不按槽位下标取 `models[n]` —— 后者让实际模型随 `/v1/models` 的
-  展示顺序漂移，菜单里看到的与日志里跑的随时可能不一致。
-- 角色名**不是**家族名的通配：`claude-opus-9-9`、`claude-sonnet-4-5-20260101` 仍返回 400，
+- 派生而非固定表：家族只有一个开放模型时与旧行为完全一致；放开多模型后按开放顺序取
+  第一个，不按槽位下标取 `models[n]`（后者会随 `/v1/models` 展示顺序漂移）。
+- 角色名**不是**任意模型名的通配：`claude-opus-9-9`、`claude-sonnet-4-5-20260101` 仍返回 400，
   不引入「任何 `claude-*` 都放行」的口子。
-- 协议入站（`/v1/messages`、`/v1/responses`）**不得**把家族外名字静默改写成「有货的
+- 协议入站（`/v1/messages`、`/v1/responses`）**不得**把未开放名字静默改写成「有货的
   第一个池模型」—— 那会让跑错模型的请求看起来成功（依据见 `relay.ts` 的
   `resolveInboundModel` 注释）。
 
@@ -367,11 +366,12 @@ mx <命令组> <子命令> [参数...]           # mx model list / mx model usag
   （`mx log <cid> --kind channel`），**没有 `--cid` 这个选项**（CLI 走 `parseArgs` 严格模式，
   未知选项直接报错）。
 
-### 6.1 `model` 命令组的三个视图
+### 6.1 `model` 命令组的视图
 
 | 命令 | 回答的问题 | 输出形态 |
 | --- | --- | --- |
-| `mx model list` | **有哪些模型可用** | 按模型分组：每个 deepseek 模型一行（渠道数）+ 逐渠道的剩余额度 / 账本状态 / 目录原始写法 |
+| `mx model list` | **有哪些模型可用** | 按模型分组：每个已开放模型一行（渠道数）+ 逐渠道的剩余额度 / 账本状态 / 目录原始写法；另列「在册未开放」 |
+| `mx model expose\|unexpose <模型名>` | **开放 / 收回某个在册模型** | 写注册表 `expose`，立即生效；至少保留一个开放模型 |
 | `mx model usage [--refresh]` | **各渠道用得怎么样** | 每渠道一行（已用量 / 单位 / ok / fail / 冷却）；`--refresh` 立刻重查各渠道账单 |
 | `mx model <cid> [--refresh]` | **某个渠道能供哪些对外模型** | 该渠道贡献的 deepseek 模型 + 倍率 + 目录原始写法 + 目录来源（缓存 / 远端 / 内置） |
 | `mx model spec <模型名>` | **某个模型的规格** | 聚合规格（跨渠道取最小/交集）+ 逐渠道倍率与上游目录值（见 [MODEL-SPECS.md](./MODEL-SPECS.md)） |
@@ -475,7 +475,7 @@ mx model catpaw --refresh    # 强制重拉上游目录（失败 exit 1）
 curl -s http://127.0.0.1:4412/v1/models   # 客户端实际看到的 id
 ```
 
-对外 id 是**模型家族裸模型名**（清单以 `mx model list` / `GET /v1/models` 为准，不在此枚举）；家族外的名字一律 400。
+对外 id 是**对外开放的裸模型名**（清单以 `mx model list` / `GET /v1/models` 为准，不在此枚举）；未开放的名字一律 400。
 渠道由网关按账号池剩余额度**自动挑**，请求里不带渠道前缀。
 
 `--refresh` 的退出语义不同：`mx model <cid> --refresh` 失败非零退出；

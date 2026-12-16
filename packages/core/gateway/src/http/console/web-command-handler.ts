@@ -13,6 +13,7 @@ import { channelCapabilities, channels, getChannel, hasChannel, type Channel } f
 import { runInChannel } from "../../runtime/channel-context.js";
 import { poolCandidates, poolModels } from "../../pool/pool-targets.js";
 import { isPrefsModel, loadModelPrefs, setPreferredChannel } from "../../pool/model-prefs.js";
+import { setExposedModel } from "../../pool/model-registry.js";
 import * as poolUsage from "../../pool/pool-usage.js";
 import {
   estimatedRemainOf,
@@ -349,6 +350,18 @@ export function createWebCommandHandler(deps: WebCommandDeps = {}): WebCommandHa
           return err(String(e));
         }
         return ok({ model, preferred });
+      }
+      case "setModelExposed": {
+        // 设置页「模型」开关：只改注册表 expose，不动规格；注册表每请求重读，立即生效。
+        const model = typeof args["model"] === "string" ? args["model"] : "";
+        const exposed = args["exposed"];
+        if (model === "") return err("参数 model 必填");
+        if (typeof exposed !== "boolean") return err("参数 exposed 必须是布尔值");
+        try {
+          return ok({ model, expose: setExposedModel(model, exposed) });
+        } catch (e) {
+          return err(String(e));
+        }
       }
       case "pasteCallback": {
         // 兜底路径：回调页线上是 404，code 只在用户浏览器地址栏里。

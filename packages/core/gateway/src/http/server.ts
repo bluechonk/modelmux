@@ -15,8 +15,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { channelCount, channelFor, channels, type UpstreamConfig } from "../runtime/channel.js";
 import { ensureCatalog } from "../pool/catalog-snapshot.js";
-import { POOL_EXPOSED_IDS, ownerOf } from "../pool/model-family.js";
+import { ownerOf } from "../pool/model-family.js";
 import { loadModelRegistry } from "../pool/model-registry.js";
+import { poolModels } from "../pool/pool-targets.js";
 import { inChannel } from "./chat/channel.js";
 import { baseUrlOf, bindFreeServer, displayBase } from "./portfree.js";
 import { handleChat, handleCountTokens, handleMessages, handleResponses } from "./chat/relay.js";
@@ -84,9 +85,10 @@ export interface GatewayOptions {
 function handleModels(res: ServerResponse): void {
   // 数据源是**统一模型注册表**（`<root>/models.json`）：读文件即返回，不再聚合渠道目录。
   // 规格是产品声明（见 docs/CONTRACT-TS.md §4.1）；每请求读一次盘（几 KB）换「改完立即生效」。
+  // 只列**已开放且有渠道能供给**的模型：`expose` 了但一家都没登录时不该对外报名。
   const { registry, source, error } = loadModelRegistry();
   const generatedAt = new Date().toISOString();
-  const entries = POOL_EXPOSED_IDS.filter((id) => registry.models[id] !== undefined).map((id) => {
+  const entries = poolModels().map((id) => {
     const row = registry.models[id]!;
     return {
       id,
@@ -381,4 +383,3 @@ export function describe(addr: string): { base: string; url: string } {
 }
 
 export type { UpstreamConfig };
-

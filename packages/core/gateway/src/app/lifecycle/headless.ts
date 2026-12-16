@@ -28,6 +28,7 @@ import { readChannelModels, rollbackChannelModels } from "../../runtime/channel-
 import { timerJumped } from "../../runtime/resume-guard.js";
 import { getChannelModelMeta, invalidateCrossModelIndex, poolCandidates, poolModels } from "../../pool/pool-targets.js";
 import { isPrefsModel, preferredChannelOf } from "../../pool/model-prefs.js";
+import { loadModelRegistry, poolModelIds, registryModelIds, registryModelOf } from "../../pool/model-registry.js";
 import * as poolUsage from "../../pool/pool-usage.js";
 import { reconcileCoolingActives } from "../../pool/account-rotate.js";
 
@@ -442,9 +443,9 @@ class ServiceState {
           meta: getChannelModelMeta(candidate.cid, candidate.exposedId),
         })),
       ),
-      // 模型偏好**从家族表派生**（`poolModels()`），不依赖 `/v1/models` 轮询结果：
+      // 模型偏好**从注册表派生**（`poolModels()`），不依赖 `/v1/models` 轮询结果：
       // 轮询为空（刚起进程 / 上游抖动）时偏好整段会消失，用户根本无处设置。
-      // 只渲染 PREFS_CANONICALS 声明的族：收窄到唯一渠道的模型没有偏好语义（选了也没别家可换）。
+      // 只渲染多渠道供给的已开放模型：收窄到唯一渠道的模型没有偏好语义（选了也没别家可换）。
       model_prefs: poolModels()
         .filter((model) => isPrefsModel(model))
         .map((model) => ({
@@ -452,6 +453,23 @@ class ServiceState {
           channels: poolCandidates(model).map((candidate) => candidate.cid),
           preferred: preferredChannelOf(model),
         })),
+      // 在册全集 + 开放开关（设置页「模型」区）：暴露未开放的型号，用户才能打开它们。
+      // `available` 与开关分开：开关是用户意图，供货取决于渠道是否登录（登录后自动可路由）。
+      model_registry: registryModelIds().map((model) => {
+        const row = registryModelOf(model)!;
+        return {
+          model,
+          exposed: poolModelIds().includes(model),
+          available: poolCandidates(model).length > 0,
+          channels: Object.keys(row.channels),
+          contextWindow: row.contextWindow,
+          maxOutput: row.maxOutput,
+        };
+      }),
+      ...(() => {
+        const { source, error } = loadModelRegistry();
+        return { registry_source: source, registry_error: error ?? null };
+      })(),
       // 待回答的输入请求（渠道两步登录）：null = 当前没有。
       login_input: this.pendingInput?.req ?? null,
       channel_caps: Object.fromEntries(

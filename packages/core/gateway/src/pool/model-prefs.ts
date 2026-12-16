@@ -2,13 +2,13 @@
  * 模型级渠道偏好（`<root>/model-prefs.json`）：每个对外模型指定「优先走哪家」。
  *
  * 为什么需要它：选路原本只按「剩余额度 × 速度 × 可靠性」自动挑，用户无法表达
- * 「这个模型我就要走这家」。偏好在**候选排序里置顶**，其余渠道仍按原优先级排在后面 ——
- * 被偏好的渠道不可用时（冷却 / 额度耗尽 / 请求失败）自然顺延，不需要额外的开关。
+ * 「这个模型我就要走这家」。偏好是**锁定**（`route.ts` 只发这一家），
+ * 该渠道整家不可用（冷却 / 凭据失效 / 关闭）时才顺延到其余候选。
  *
  * 落点与字段契约见 docs/STORAGE-CONVENTION.md 与 docs/POOL-ARCHITECTURE.md §2.4。
  */
 
-import { canonicalOf, PREFS_CANONICALS } from "./model-family.js";
+import { canonicalOf, prefsCanonicals } from "./model-family.js";
 import { poolStore } from "../runtime/pool-store.js";
 
 /** 空值语义：`null` = 不指定（回到自动选路）。 */
@@ -16,7 +16,7 @@ export type ModelPrefs = Record<string, string | null>;
 
 /** 偏好功能是否覆盖某池模型（按 canonical 判定，别名 `deepseek-flash` 同样命中）。 */
 export function isPrefsModel(model: string): boolean {
-  return PREFS_CANONICALS.includes(canonicalOf(model) ?? "");
+  return prefsCanonicals().includes(canonicalOf(model) ?? "");
 }
 
 /** 读偏好；存储缺失或损坏返回空表（不猜、不修补）。 */

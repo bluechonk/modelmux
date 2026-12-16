@@ -108,7 +108,9 @@ describe("仓库级模型池", () => {
     assert.ok(ds.length >= 2, `同一模型应有多家候选（实际 ${ds.join(", ")}）`);
     // 别名请求命中同一批渠道
     assert.deepEqual(candsOf("deepseek-flash"), ds);
-    assert.deepEqual(candsOf("glm-5.3-flash"), [], "glm 已移出对外家族");
+    // glm 仍在在册全集（渠道目录还在供），但默认未开放：客户端名判定看 expose
+    assert.ok(candsOf("glm-5.3-flash").length > 0, "在册模型的候选按注册表声明解析");
+    assert.equal(gw.isClientModelId("glm-5.3-flash"), false, "未开放的模型客户端请求要 400");
   });
 
   it("家族模型的候选来自渠道目录：deepseek-v4.1-flash 多渠道供给，移出家族的型号候选为空", () => {
@@ -124,14 +126,14 @@ describe("仓库级模型池", () => {
         `${cid} 的目录声明供 ${model}，应出现在候选里`,
       );
     }
-    // 移出家族：任何渠道都不再供给（注册表条目已删）
+    // 不在在册全集：候选恒为空
     assert.deepEqual(gw.poolCandidates("qwen3.8-flash"), [], "qwen3.8-flash 已移出对外家族");
-    assert.deepEqual(gw.poolCandidates("kimi-k3.1-pro"), [], "kimi-k3.1-pro 已移出对外家族");
+    assert.deepEqual(gw.poolCandidates("glm-5.3-flashx"), [], "flashx 是另一个型号");
   });
 
   it("候选来自渠道目录 ∪ 注册表兜底（不再以注册表为唯一口径）", () => {
-    // 家族外型号一律不进候选（家族表是硬边界）
-    for (const model of ["longcat-2.5", "deepseek-v4-pro", "glm-5.3-flash"]) {
+    // 不在在册全集的型号一律不进候选（在册全集是硬边界）
+    for (const model of ["longcat-2.5", "deepseek-v4-pro", "glm-5.3-flashx"]) {
       assert.deepEqual(gw.poolCandidates(model), [], `${model} 不在家族表内，候选应为空`);
     }
     // 千问办公只卖「标准」档：其余两档与具体型号名都不进家族表

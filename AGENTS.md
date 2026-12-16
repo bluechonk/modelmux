@@ -104,7 +104,7 @@ CI 在 `pull_request` 事件里经 `PR_TITLE` / `PR_BODY` 校验描述、经 `PR
 
 ## 约定
 
-- **模型**：对外只做 `pool/model-family.ts` 家族表声明的模型（唯一允许出现模型名的地方）；裸模型名请求由网关按账号池剩余额度挑渠道，家族外名字一律 400。唯一例外是 Claude Desktop 的三个角色名，按 `DESKTOP_ROLE_MODELS` 映射，见 [docs/CONTRACT-TS.md](docs/CONTRACT-TS.md) §4.1.1
+- **模型**：对外只做注册表 `expose` 开放的模型（在册全集与开关都在 `packages/core/gateway/models.json`，代码不持有模型名）；裸模型名请求由网关按账号池剩余额度挑渠道，未开放名字一律 400。唯一例外是 Claude Desktop 的三个角色名，按当前首个开放模型映射，见 [docs/CONTRACT-TS.md](docs/CONTRACT-TS.md) §4.1.1
 - **注释**：what 去文档（协议事实只活在 `docs/channels/<cid>/PROTOCOL.md`），why 跟函数。文件头 ≤12 行：一句话职责 + 约束 ≤3 条 + 指针。细则见 [docs/MODULE-COMMENTS.md](docs/MODULE-COMMENTS.md) 与 [docs/CODE-COMMENTS.md](docs/CODE-COMMENTS.md)
 - **Web 控制台**：正文信息不依赖 hover（图表数据详情用自绘浮层例外，`pointer-events-none`），原生 `title=` 禁用。铁律见 [docs/WEB-CONSOLE.md](docs/WEB-CONSOLE.md)
 - **桌面壳**：loadURL 型，标题栏隐藏，窗口控制只走 `desktop/preload.cjs` 白名单通道。禁止 `nodeIntegration` / `webSecurity: false` / 裸 `ipcRenderer`。只允许探活复用或 fork 自己拉起的网关，绝不占用 / 杀掉不属于自己的网关进程

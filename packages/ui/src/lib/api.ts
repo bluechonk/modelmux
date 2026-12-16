@@ -94,6 +94,8 @@ export interface WebApi {
     modelChannels(): Promise<CommandData>;
     /** 设置 / 清除某模型的优先渠道（`cid` 传空串 = 回到自动选路）。 */
     setModelChannel(model: string, cid: string): Promise<CommandData>;
+    /** 设置页「模型」开关：把在册模型对外开放 / 收回（写注册表 `expose`，立即生效）。 */
+    setModelExposed(model: string, exposed: boolean): Promise<CommandData>;
     /**
      * 提交用户粘回的回调链接（一次性 code 的兜底通道）。
      *
@@ -213,6 +215,7 @@ export const api: WebApi = {
     syncPool: (cid) => command("syncPool", cid),
     modelChannels: () => command("modelChannels", undefined),
     setModelChannel: (model, cid) => command("setModelChannel", undefined, { model, cid }),
+    setModelExposed: (model, exposed) => command("setModelExposed", undefined, { model, exposed }),
     pasteCallback: (url) => command("pasteCallback", undefined, { url }),
     /** 两步登录（如 loomy 短信验证码）：把用户在弹窗里填的内容交回去。 */
     submitInput: (value) => command("submitInput", undefined, { value }),

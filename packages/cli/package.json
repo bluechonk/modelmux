@@ -12,6 +12,7 @@
   },
   "files": [
     "dist/cli.bundle.js",
+    "dist/models.json",
     "dist/models",
     "dist/ui"
   ],

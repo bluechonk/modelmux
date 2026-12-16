@@ -46,13 +46,14 @@ const THEME_ITEMS: ReadonlyArray<{ key: ThemeMode; label: string }> = [
   { key: "light", label: "浅色" },
 ];
 
-type SectionKey = "general" | "channels" | "look" | "about";
+type SectionKey = "general" | "models" | "channels" | "look" | "about";
 
 /** 行首 / 锚点图标：lucide 组件与 GithubMark 都只吃 className，共用同一形态。 */
 type IconType = ComponentType<{ className?: string }>;
 
 const SECTION_ITEMS: ReadonlyArray<{ key: SectionKey; label: string; icon: IconType }> = [
   { key: "general", label: "通用", icon: RefreshCw },
+  { key: "models", label: "模型", icon: Tag },
   { key: "channels", label: "渠道", icon: Boxes },
   { key: "look", label: "外观", icon: Palette },
   { key: "about", label: "关于", icon: Info },
@@ -200,6 +201,29 @@ export function SettingsModal({ open, onOpenChange }: { open: boolean; onOpenCha
     }
   };
 
+  /**
+   * 对外模型开关：只改注册表 `expose`，改完立即生效（网关每请求重读注册表）。
+   *
+   * 关闭会把该模型从 `/v1/models` 摘掉、客户端再请求回 400；关掉最后一个会被后端拒绝
+   * （模型面不能为空），所以这里如实把后端的错误弹出来。
+   */
+  const toggleModel = async (model: string, exposed: boolean): Promise<void> => {
+    try {
+      const res = await api.commands.setModelExposed(model, exposed);
+      if (!res.ok) {
+        toast.error(res.error ?? "模型开关保存失败");
+        return;
+      }
+      // 模型面影响：设置页自身、账号池「模型清单」、偏好下拉、仪表盘用量分组
+      void qc.invalidateQueries({ queryKey: ["state"] });
+      void qc.invalidateQueries({ queryKey: ["accounts"] });
+      void qc.invalidateQueries({ queryKey: ["billing"] });
+      void qc.invalidateQueries({ queryKey: ["usage"] });
+    } catch (err) {
+      toast.error(`模型开关保存失败：${errorText(err)}`);
+    }
+  };
+
   const checkUpdate = async (): Promise<void> => {
     if (checking) return;
     setChecking(true);
@@ -331,6 +355,43 @@ export function SettingsModal({ open, onOpenChange }: { open: boolean; onOpenCha
                     ))}
                     {(state.data?.channel_toggles ?? []).length === 0 && (
                       <p className="py-3 text-xs text-ink-faint">（没有可选渠道）</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {section === "models" && (
+                <div>
+                  <div className="mb-3 mt-4 text-xs font-medium text-ink-faint">对外模型</div>
+                  <p className="mb-3 text-xs text-ink-faint">
+                    打开后客户端可用该模型名请求；关闭则不列入 <span className="font-mono">/v1/models</span>、请求回 400。
+                    开关写入本地注册表，立即生效，不用重启网关。
+                  </p>
+                  {(state.data?.registry_error ?? null) !== null && (
+                    <p className="mb-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
+                      注册表读取失败，当前用随包默认表：{state.data?.registry_error}
+                    </p>
+                  )}
+                  <div className="divide-y divide-line">
+                    {(state.data?.model_registry ?? []).map((m) => (
+                      <ModalRow
+                        key={m.model}
+                        icon={Tag}
+                        title={m.model}
+                        description={
+                          `${m.channels.length} 家渠道可供给` +
+                          (m.available ? ` · 上下文 ${Math.round(m.contextWindow / 1000)}K` : " · 当前都不可用（未登录 / 关闭）")
+                        }
+                      >
+                        <Switch
+                          checked={m.exposed}
+                          onChange={() => void toggleModel(m.model, !m.exposed)}
+                          label={`模型 ${m.model}，${m.exposed ? "已开放" : "未开放"}`}
+                        />
+                      </ModalRow>
+                    ))}
+                    {(state.data?.model_registry ?? []).length === 0 && (
+                      <p className="py-3 text-xs text-ink-faint">（注册表里没有模型）</p>
                     )}
                   </div>
                 </div>

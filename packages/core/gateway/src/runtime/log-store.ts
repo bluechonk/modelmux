@@ -62,6 +62,13 @@ export interface RouteTrace {
   candidates: string[];
   /** 本次实际会尝试的候选（冷却回退后取前 N 个）。 */
   attempts: string[];
+  /**
+   * 真正发出过上游请求的渠道（按尝试顺序，含换号重试；编排层在结束前写入）。
+   *
+   * 与 `attempts` 的区别：那个是**计划**（失败顺延时后面几家都会被列上），这个是**事实**。
+   * 缺省 = 历史行 / 请求在第一次尝试前就结束了。
+   */
+  tried?: string[];
   /** 被剔除的候选与原因。 */
   skipped: Array<{ cid: string; why: RouteSkipReason }>;
 }
@@ -72,7 +79,7 @@ export interface RequestLog {
   method: string;
   path: string;
   startAt: number;
-  /** 客户端请求的模型 —— **规范家族表裸名**（如 `deepseek-v4.1-flash`；别名已归并）。 */
+  /** 客户端请求的模型 —— **对外裸名**（如 `deepseek-v4.1-flash`；别名已归并）。 */
   model?: string;
   /** 入站协议名（anthropic / responses；chat 透传路径不落字段）。 */
   protocol?: string;
@@ -115,6 +122,14 @@ export interface RequestLog {
   detail?: string;
   /** 选路快照（候选顺序 / 最终尝试 / 剔除原因，见 `RouteTrace`）。 */
   route?: RouteTrace;
+  /**
+   * 逐候选的失败原因（**不影响最终结论**）。
+   *
+   * 为什么要单独记：跨渠道顺延时，每个候选的失败都会发生一次；若直接写 `error` / `outcome`，
+   * 一个后来**成功**的请求也会被记成失败，且错误码停留在第一家（实测 4011 + `[traecn]`
+   * 的文案挂在一个由 codebuddycn 应答的 200 请求上）。
+   */
+  attempt_errors?: Array<{ cid: string; code: string; message: string }>;
   /** 从请求开始到第一个响应字节（首帧）的毫秒数。 */
   ttfbMs?: number;
   /** 从请求开始到上游响应头到达的毫秒数。 */
@@ -520,6 +535,29 @@ export function noteRequestError(res: ServerResponse, code: string, message: str
   log.outcome = "failure";
   log.error ??= code;
   log.message = message.slice(0, 800);
+}
+
+/**
+ * 记**单个候选**的失败（换下一条之前调用）。
+ *
+ * 与 `noteRequestError` 刻意分开：这一条不判请求成败 —— 后面换到一家成功时，
+ * 整条请求仍是 success（否则日志会把「顺延后成功」记成 failure，并挂着前一家的错误码）。
+ */
+export function noteAttemptError(res: ServerResponse, cid: string, code: string, message: string): void {
+  const log = getRequestLog(res);
+  if (!log) return;
+  const list = (log.attempt_errors ??= []);
+  // 上限 10 条：候选渠道数是有限的，超出的只可能是异常循环，别让一行日志无限长
+  if (list.length >= 10) return;
+  list.push({ cid, code: code.slice(0, 80), message: message.slice(0, 300) });
+}
+
+/** 记「真正尝试过哪些渠道」（编排层在请求收尾前写入）。 */
+export function noteRequestTried(res: ServerResponse, tried: readonly string[]): void {
+  const log = getRequestLog(res);
+  if (!log) return;
+  if (!log.route) return;
+  log.route.tried = [...new Set(tried)];
 }
 
 /**
@@ -949,6 +987,7 @@ function routeTraceOf(value: unknown): RouteTrace | undefined {
   const candidates = strArray(raw["candidates"]);
   const attempts = strArray(raw["attempts"]);
   if (est === undefined || candidates === undefined || attempts === undefined) return undefined;
+  const tried = strArray(raw["tried"]);
   const skipped: Array<{ cid: string; why: RouteSkipReason }> = [];
   if (Array.isArray(raw["skipped"])) {
     for (const item of raw["skipped"]) {
@@ -958,7 +997,7 @@ function routeTraceOf(value: unknown): RouteTrace | undefined {
       if (cid !== undefined && isSkipReason(why)) skipped.push({ cid, why });
     }
   }
-  return { est, candidates, attempts, skipped };
+  return { est, candidates, attempts, ...(tried === undefined ? {} : { tried }), skipped };
 }
 
 /**

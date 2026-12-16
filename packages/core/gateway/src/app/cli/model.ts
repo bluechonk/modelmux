@@ -9,8 +9,8 @@ import { channelCapabilities, channels, type Channel } from "../../runtime/chann
 import { runInChannel } from "../../runtime/channel-context.js";
 import { catalogCacheFetchedAt } from "../../runtime/catalog-cache.js";
 import { canonicalModelId, getChannelModelMeta, getPoolModelMeta, poolCandidates, poolModels } from "../../pool/pool-targets.js";
-import { POOL_MODEL_IDS, canonicalOf, isPoolModel } from "../../pool/model-family.js";
-import { exposedIdsForChannel } from "../../pool/model-registry.js";
+import { canonicalOf, isPoolModel, poolModelIds, unexposedModelIds } from "../../pool/model-family.js";
+import { exposedIdsForChannel, registryModelOf, setExposedModel } from "../../pool/model-registry.js";
 import { ledgerSnapshot, refreshBilling, totalRemainOf } from "../../pool/pool-usage.js";
 import { poolUsagePath } from "../../runtime/paths.js";
 import { readModelSpecs } from "../../runtime/model-specs.js";
@@ -259,6 +259,17 @@ export async function listPoolModels(json: boolean): Promise<number> {
     }
     console.log();
   }
+  // 在册但未开放的型号：给「怎么开」的入口，不藏起来（否则用户以为没有这个型号）
+  const hidden = unexposedModelIds();
+  if (hidden.length > 0) {
+    console.log(`在册未开放（${hidden.length} 个，客户端请求会 400）：`);
+    for (const id of hidden) {
+      const row = registryModelOf(id);
+      const suppliers = row ? Object.keys(row.channels).length : 0;
+      console.log(`  ${id.padEnd(22)} ${suppliers} 家渠道可供给  ← 开放：mx model expose ${id}`);
+    }
+    console.log();
+  }
   console.log(`账本: ${poolUsagePath()}（账单额度每 8 小时自动刷一次；--refresh 立刻重查）`);
   return 0;
 }
@@ -318,13 +329,17 @@ export async function listLogins(json: boolean): Promise<number> {
   return 0;
 }
 
-/** `model <list|usage|spec> [--refresh]`。 */
+/** `model <list|expose|unexpose|usage|spec|refresh>`。 */
 
 export async function runModelGroup(args: string[], ctx: CommandContext): Promise<number> {
   const sub = args[0] ?? "list";
   switch (sub) {
     case "list":
       return listPoolModels(ctx.json);
+    case "expose":
+      return setModelExposure(args[1] ?? "", true, ctx.json);
+    case "unexpose":
+      return setModelExposure(args[1] ?? "", false, ctx.json);
     case "usage":
       return showPoolUsage(ctx.json, ctx.refresh);
     case "spec":
@@ -332,9 +347,39 @@ export async function runModelGroup(args: string[], ctx: CommandContext): Promis
     case "refresh":
       return refreshModelCatalog(ctx.json);
     default:
-      console.error(`未知的 model 子命令: ${sub}（可用: list / usage / spec / refresh）`);
+      console.error(`未知的 model 子命令: ${sub}（可用: list / expose / unexpose / usage / spec / refresh）`);
       return 2;
   }
+}
+
+/**
+ * `model expose <id>` / `model unexpose <id>`：改对外开关（写 `<root>/models.json` 的 `expose`）。
+ *
+ * 只改开关不动规格；注册表每请求重读，改完**立即生效**，不需要重启网关。
+ */
+async function setModelExposure(model: string, exposed: boolean, json: boolean): Promise<number> {
+  if (model === "") {
+    console.error(`model ${exposed ? "expose" : "unexpose"} 需要指定模型名`);
+    return 2;
+  }
+  if (canonicalOf(model) === null) {
+    console.error(`未知模型：${model}（在册：${poolModelIds().join(" / ")}）`);
+    return 2;
+  }
+  let next: string[];
+  try {
+    next = setExposedModel(model, exposed);
+  } catch (err) {
+    console.error(`改模型开关失败：${String(err)}`);
+    return 1;
+  }
+  if (json) {
+    console.log(JSON.stringify({ expose: next }, null, 2));
+    return 0;
+  }
+  console.log(`对外模型：${next.length === 0 ? "（空）" : next.join(" / ")}`);
+  console.log("已立即生效（注册表每请求重读，不需重启网关）。");
+  return 0;
 }
 
 /**
@@ -372,7 +417,7 @@ async function showModelSpec(model: string, json: boolean): Promise<number> {
   }
   const canonical = canonicalOf(model);
   if (!canonical) {
-    console.error(`未知模型：${model}（可用：${POOL_MODEL_IDS.join(" / ")}）`);
+    console.error(`未知模型：${model}（在册：${poolModelIds().join(" / ")}）`);
     return 2;
   }
 
@@ -522,4 +567,3 @@ export async function showPoolUsage(json: boolean, force = false): Promise<numbe
   console.log(`\n账本: ${poolUsagePath()}`);
   return 0;
 }
-

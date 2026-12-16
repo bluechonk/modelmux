@@ -46,8 +46,8 @@ const STALE_PHRASES = [
     // qwen3.8-flash 随上游目录扩到具体型号档而移出对外家族；它仍是渠道目录里的上游名，
     // 但客户端写了会 400，写成「对外模型」就是错的。
     pattern: /qwen3\.8-flash[^\n]{0,20}(对外|对外模型|客户端可请求)/,
-    rule: "对外只有 `deepseek-v4.1-flash` 与 `kimi-k3.1-pro` 两个模型名",
-    owner: "packages/core/gateway/src/pool/model-family.ts",
+    rule: "对外模型由注册表 `expose` 决定；qwen3.8-flash 不在在册全集，永远不可请求",
+    owner: "packages/core/gateway/models.json",
   },
   {
     // 旧版「等满 120s 再劝换渠道」的排队处理已整体删除，改为立即换下一条候选。

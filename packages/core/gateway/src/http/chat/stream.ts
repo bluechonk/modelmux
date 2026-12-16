@@ -16,6 +16,7 @@ import type { ServerResponse } from "node:http";
 import { type Channel, type StreamTranslator } from "../../runtime/channel.js";
 import { noteAccountQuotaExhausted } from "../../runtime/account-pool.js";
 import {
+  noteAttemptError,
   noteClientDisconnect,
   noteFirstByte,
   noteFirstFrame,
@@ -192,18 +193,23 @@ function noteStreamError(
     // 数值码（qodercn 的 `112`）原样保留成字符串 —— 日志与冷却原因都要能看出真码
     const code = typeof rawCode === "string" ? rawCode : String(rawCode ?? "upstream_error");
     const message = typeof errObj["message"] === "string" ? errObj["message"] : "";
-    noteRequestError(res, code, message);
     const signal = coolAccountOnQuotaSignal(channel, cid, logger, code, message, freeModel);
-    // 账本补一笔失败：attempt 层在上游**收下请求**（HTTP 200）时就记过 `ok` ——
-    // 那只是「连上了」。不补的话可靠性系数会被这类业务失败反向抬高。
-    // `cooldownMs=0`：只记账，不触发渠道冷却（账号该冷却的上面已经冷却了）。
-    if (cid !== undefined) noteFailure(cid, undefined, 0);
     // 额度类（余额/用量上限）且一个内容帧都没出 → 吞掉，交给上层换候选。
     // 频率限流不算：它不是「这个号打不动了」，换号也可能立刻再撞，且它通常有
     // 重试语义（渠道级短冷却由 coolAccountOnQuotaSignal 负责），交给上层重试反而
     // 会把「等一会儿就好」放大成「整池都试一遍」。
     const quotaLike = signal === "balance" || signal === "usage_limit";
-    return !(quotaLike && !hasProduced);
+    const swallowed = quotaLike && !hasProduced;
+    // 会被吞掉说明上层还要换候选：这条只能记成**候选级**失败。直接写 `error` / `outcome`
+    // 会让后面换一家成功的请求仍被记成 failure，且错误码停在第一个渠道（实测 4011 文案
+    // 挂在一个由 codebuddycn 应答的 200 请求上）。
+    if (swallowed) noteAttemptError(res, cid ?? "unknown", code, message);
+    else noteRequestError(res, code, message);
+    // 账本补一笔失败：attempt 层在上游**收下请求**（HTTP 200）时就记过 `ok` ——
+    // 那只是「连上了」。不补的话可靠性系数会被这类业务失败反向抬高。
+    // `cooldownMs=0`：只记账，不触发渠道冷却（账号该冷却的上面已经冷却了）。
+    if (cid !== undefined) noteFailure(cid, undefined, 0);
+    return !swallowed;
   } catch (err) {
     // 记账失败不能打断数据通路（磁盘满 / 渠道判据有 bug 时，客户端看到的应是正常流）
     logger(`stream error accounting failed (channel ${cid ?? "?"}): ${String(err)}`);

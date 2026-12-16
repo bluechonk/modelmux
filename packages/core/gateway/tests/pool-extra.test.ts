@@ -30,7 +30,7 @@ import {
   stopBillingRefresherForTest,
 } from "../dist/pool/pool-usage.js";
 import { rotateExhaustedAccount, switchOffCoolingAccount } from "../dist/pool/account-rotate.js";
-import { loadModelRegistry, modelRegistryPath, registryModelIds } from "../dist/pool/model-registry.js";
+import { loadModelRegistry, modelRegistryPath, registryModelIds, registryModelOf } from "../dist/pool/model-registry.js";
 import { buildCatalog, catalogSourceStats, ensureCatalog } from "../dist/pool/catalog-snapshot.js";
 import { canonicalOf, isClientModelId, ownerOf } from "../dist/pool/model-family.js";
 import {
@@ -409,7 +409,9 @@ describe("model-registry：文件读取容错", () => {
     process.env["MODELMUX_REGISTRY_FILE"] = file;
     try {
       assert.equal(modelRegistryPath(), file);
-      assert.deepEqual(registryModelIds(), ["deepseek-v4.1-flash"]);
+      // 覆盖落点生效：用户文件的规格覆盖随包条目；在册全集仍是随包表那三款
+      assert.equal(registryModelOf("deepseek-v4.1-flash")?.contextWindow, 1000);
+      assert.deepEqual(registryModelIds(), ["deepseek-v4.1-flash", "glm-5.3-flash", "kimi-k3.1-pro"]);
     } finally {
       if (saved === undefined) delete process.env["MODELMUX_REGISTRY_FILE"];
       else process.env["MODELMUX_REGISTRY_FILE"] = saved;
