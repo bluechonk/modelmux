@@ -12,7 +12,7 @@
 3. [对话请求](#3-对话请求) —— 请求体、必需头、思考控制、特殊约束
 4. [流式响应](#4-流式响应标准-openai-兼容)
 5. [模型目录](#5-模型目录) —— 拉取、响应字段、图片能力、展示名、兜底表、缓存、规格表
-6. [额度查询](#6-额度查询) —— 三个来源、每日积分触发器、余额、登录奖励、业务信封
+6. [额度查询](#6-额度查询) —— 三个来源、每日积分领取状态、余额、登录奖励、业务信封
 7. [特殊机制](#7-特殊机制)
 8. [使用与实测](#8-使用与实测) —— 登录差异、推荐模型、限制与坑、怎么测
 9. [参考实现](#9-参考实现)
@@ -29,7 +29,7 @@ RACCOON_AUTH_PREFIX    = '/api/web/auth/v1'
 RACCOON_LLM_PREFIX     = '/api/web/llm/v2'
 RACCOON_POINTS_PREFIX  = '/api/web/points/v1'
 RACCOON_DESKTOP_PREFIX = '/api/web/desktop/v1'
-RACCOON_OFFICE_PREFIX  = '/api/web/office/v3'      # 每日积分触发器挂在这里
+RACCOON_OFFICE_PREFIX  = '/api/web/office/v3'      # 每日积分领取状态挂在这里
 ```
 
 | 用途 | 方法 | 认证 |
@@ -43,7 +43,7 @@ RACCOON_OFFICE_PREFIX  = '/api/web/office/v3'      # 每日积分触发器挂在
 | 积分余额 | GET | Bearer |
 | 账单（查奖励是否已领 / 今日入账） | GET | Bearer |
 | 登录奖励（一次性） | POST | Bearer + `X-Client-Platform` |
-| 每日积分触发器（签到） | GET | Bearer + `X-Client-Platform` |
+| 每日积分领取状态（`daily_point_claim`） | GET | Bearer + `X-Client-Platform` |
 
 **续期的桌面端备份前缀**：`/api/electron/auth/v1/refresh` `[参考]`
 （`reference/raccoon2api/README.md:86-91` 记录 web 面与 electron 面等价）
@@ -621,39 +621,45 @@ X-Raccoon-Language: zh
 | 来源 | 金额 | 触发方式 | 本模块 |
 |---|---|---|---|
 | 新人注册礼包 | 3000 | 注册时服务端自动发放 | 不涉及 |
-| 每日积分发放 | 300 | `GET /api/web/office/v3/setting_info`（按天幂等） | 签到（触发 + 账单核对） |
+| 每日积分 | 300 | **网页端手动领取**（`setting_info` 只回报 `daily_point_claim` 状态） | 只读状态，不代领 |
 | 桌面端登录奖励 | 3000 | `POST …/login/points/grant`（幂等一次性） | 导出备用（不与签到混跑） |
 
-**「每日 300」已由账单实测确认**：本地签到台账连续多日记到 `+300`（`balance.before → after`
-为 261 → 561、565 → 865 等，`rewardSource: "channel"`，即账单里当天的发放记录；2026-11-07
-起每天一次）。单次探测仍可能拿不到样本（`setting_info` 的 `point_grant_popups` 常为空、
-账单入账异步），故 `signin.claim()` 用**触发 + 账单核对**的结论，额度重试由共享层台账接手。
+**每日积分自 2026-12-09 起只能人工领取**：领取动作绑在网页 / 桌面端的「领取积分」
+按钮上，并与阿里云滑块验证写在同一个官方前端回调里 —— 纯 token 调用产不出
+`captcha_param`，所以「调触发器就发放」的旧假设不再成立。
 
-因此 `billing.quotaPeriod()` 的 `label` 写「每天签到送 300 积分」；日界（北京时间 0 点）
-与数额都是实打实的（`setting_info` 按天幂等、账单按 UTC+8 切日）。
+- `[实测]` 2026-12-16 本机：`setting_info` 回 `daily_point_claim: { enabled: true,
+  status: "claimable", points: 300, business_date_timestamp }`，`point_grant_popups` 为空数组。
+- `[实测]` 同账号账单：最后一次「每日积分发放 `+300`」是 2026-12-08，此后每天只有
+  「每日积分到期清零 `-300`」。
+- `[参考]` magpie-community/plugins 的 raccoon 插件（2026-12-12）记「2026-12-09 起
+  不再自动发放，需网页端手动领取并过阿里云滑块」：https://github.com/magpie-community/plugins
+- `[参考]` robbsluo/coding2api 的验证码侧车（2026-12-13）记「验证与领取必须同一次
+  回调，纯 token 恒 `400 captcha_invalid`」：https://github.com/robbsluo/coding2api
 
-**签到 = 触发 + 核对两步**：`setting_info` 只是**触发器**（官方桌面端每次启动都打，
-服务端按天幂等发放）；「今天领到多少」以**账单**为准 —— 存在 `biz_type: 'daily_grant'`
-（或任何 `points > 0` 且日期为今天的记录）才算入账。
+**本仓只读状态、不代领**：`status()` 报「可领 / 已领」，`claim()` 返回人工领取说明与
+入口（`https://xiaohuanxiong.com/work`），不写共享层台账；不做验证码侧车（见 §10.1 第 20 条）。
 
-**`claim()` 的成功口径是「触发成功」**，不是「账单已入账」：入账是**异步**的，把账单
-当成功前提会让自动签到在「已触发、账单未入账」时连记 3 次失败并当日熔断，之后连入账了
-也看不到（2026-11-16 raccoon 面板卡在「未签到」即此）。因此触发成功即 `ok: true`
-（summary 写明「入账待账单确认」），金额报**公布的每日额度 300 积分**（实测常量，不估算）；
-`status()` 的 `claimedToday` 仍只认账单，作为「今天领到多少」的权威。
+**「今天」按北京时间（UTC+8）**：`business_date_timestamp` 是当日 0 点的时间戳，跟机器
+时区走会让海外 / 容器部署把日界算前一天（参考实现 agent2api 也定了北京时间口径）。
 
-**「今天」按北京时间（UTC+8）**：上游自然日即 UTC+8 零点，跟机器时区走会让海外 /
-容器部署把 16 小时的账单认成昨天（参考实现 agent2api 为此专门定了北京时间口径）。
-
-### 6.2 每日积分触发器（签到）
+### 6.2 每日积分领取状态（`setting_info`）
 
 ```
 GET https://xiaohuanxiong.com/api/web/office/v3/setting_info
-（需 Bearer + X-Client-Platform；响应里的 point_grant_popups / point_grant_toast 是发放通知）
+（需 Bearer + X-Client-Platform）
+→ { code: 0, data: { daily_point_claim: { enabled, status, points, business_date_timestamp }, … } }
 ```
 
-- 官方桌面端启动即调用；**按天幂等**（重复调用不会重复入账）
-- 实测：未授权直接调该端点回 `401 authorization_empty_error`（端点存在性已验证）
+| 字段 | 含义 |
+|---|---|
+| `enabled` | 活动是否开启 |
+| `status` | `claimable`（今日可领未领）/ `claimed`（今日已领）；本机只见到 `claimable` |
+| `points` | 当日额度（实测 300） |
+| `business_date_timestamp` | 所属自然日 0 点（UTC+8）的时间戳 |
+
+未验证：`status` 是否存在第三种取值、`claimed` 形态的完整字段。实现里对陌生取值
+两个判据都取 `false`，不猜。
 
 ### 6.3 查余额（只读）
 
@@ -844,6 +850,7 @@ clone 到 `reference/` 的学习材料（不入库）；结论进本文件。
 | 16 | **四段基址独立可配**（主站 origin / 鉴权基址 / LLM 基址 / 积分基址） | `reference/xiaohuanxiong2api/config.example.json:4-19`；`reference/agent2api/.../providers/raccoon/mod.rs:407-415`、`:balance.rs:14-20` `[参考]` | 本仓已把基址**统一**到一处（§1.1），但仍只有「一个基址 + 一个环境变量」 |
 | 17 | **模型目录的 `default_model` 分类字段** | `reference/agent2api/.../providers/raccoon/models.rs:355-356` `[参考]` | 本仓只按 `type === 'chat'` 过滤 |
 | 18 | **账单分页条数**（参考实现用 20，本仓用 50） | `reference/agent2api/.../providers/raccoon/balance.rs:301-303` `[参考]` | 该接口慢（实测约 9 秒），条数越大越慢 |
+| 20 | **每日积分的验证码侧车**（手机号 + 密码登录网页、点真实「领取积分」按钮、必要时拖滑块，再把领取结果交回主服务） | https://github.com/robbsluo/coding2api `[参考]` | 本仓不做：需要常驻手机号密码与浏览器自动化，易碎且撞风控；签到只报状态与人工入口（§6.1） |
 
 ### 10.2 待真机验证的开放问题
 

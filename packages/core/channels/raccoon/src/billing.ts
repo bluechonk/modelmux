@@ -1,10 +1,10 @@
 /**
- * Raccoon 额度：只读余额、每日签到（积分发放触发 + 账单核对）与登录奖励。
+ * Raccoon 额度：只读余额、每日积分领取状态与登录奖励。
  *
  * 关键约束（端点/字段/实测见 docs/channels/raccoon/PROTOCOL.md）：
- *   - 签到 = 触发 + 账单核对两步：只信触发器会把「服务端没发」误报成签到成功。
+ *   - 每日积分自 2026-12-09 只能网页端手动领（含滑块验证）：只读 `daily_point_claim`，不代领。
  *   - 「今天」按北京时间（UTC+8 零点）判定，跟机器时区走会让账单整体错位。
- *   - 登录奖励是幂等一次性端点，不与每日签到混跑；「查不到」不得显示成 0（缺字段即抛 `CreditsError`）。
+ *   - 登录奖励是幂等一次性端点，不与签到混跑；「查不到」不得显示成 0（缺字段即抛错）。
  *   - 401/403 或业务码 200003 必须先续期一次再判「未登录」：`getJson` 把它们当普通返回，
  *     续期判定只能由 `getJsonAuthed` 按状态码做。
  *
@@ -243,57 +243,40 @@ async function loginRewardClaimed(c?: cred.Credentials): Promise<boolean> {
   }
 }
 
-// ── 每日签到（setting_info 触发 + 账单核对）────────────────────────────────────
-
-/** 上游自然日 = 北京时间（UTC+8）—— 不跟机器时区走，见模块头注释。 */
-function beijingToday(): string {
-  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-}
-
-interface DailyGrant {
-  name: string;
-  points: number;
-  at: string;
-}
+// ── 每日积分领取（`setting_info` 的 daily_point_claim；上游已改为网页端手动领取）──────
 
 /**
- * 账单里**今天（北京时间）**入账的积分发放（`points > 0`）。
+ * `setting_info.data.daily_point_claim` 的归一（纯函数，导出仅供测试）。
  *
- * 账单接口是慢接口（实测约 9 秒），用独立超时；失败**抛错**
- * （由调用方决定怎么显示 —— 「查不到」不能显示成「没领」）。
+ * 上游 2026-12-09 起不再「调触发器就发放」：每日积分要在网页端点「领取积分」并过
+ * 阿里云滑块验证。这个字段是唯一权威判据 —— 实测 `{enabled: true, status:
+ * "claimable", points: 300}`；`status: "claimed"` 表示今天已领。
  */
-async function todayGrants(c: cred.Credentials): Promise<DailyGrant[]> {
-  const { result } = await getJsonAuthed(upstream.billsUrl(), c, { timeoutMs: 25_000 });
-  // HTTP 状态也是判据：网关错误页可能带 `code: 0`（不能只看业务码）
-  if (result.status >= 400 || result.code !== 0) {
-    throw new CreditsError(`Bills query failed: HTTP ${result.status} code=${result.code} ${result.message}`);
-  }
-  const items = result.data["items"];
-  if (!Array.isArray(items)) return [];
-  const today = beijingToday();
-  const out: DailyGrant[] = [];
-  for (const item of items) {
-    if (!isRecord(item)) continue;
-    const points = num(item["points"]);
-    if (points === null || points <= 0) continue;
-    const createdAt = typeof item["created_at"] === "string" ? item["created_at"] : "";
-    if (createdAt.slice(0, 10) !== today) continue;
-    out.push({
-      name: typeof item["event_name"] === "string" ? item["event_name"] : "积分发放",
-      points,
-      at: createdAt.replace("T", " ").slice(11, 19),
-    });
-  }
-  return out;
+export interface DailyPointClaim {
+  /** 活动是否开启（`enabled: false` = 上游今天没开这个活动）。 */
+  enabled: boolean;
+  /** 今天可领且还没领。 */
+  claimable: boolean;
+  /** 今天已领。 */
+  claimedToday: boolean;
+  /** 当日额度（`null` = 上游没给数字，不猜）。 */
+  points: number | null;
 }
 
-/**
- * 触发每日积分发放（**按天幂等**）：`GET setting_info`（platform 头必需）。
- *
- * 官方桌面端每次启动都会打这个接口；发放由服务端完成，本函数的返回值只是
- * 发放通知（`point_grant_popups` / `point_grant_toast`），**不是**结果判据。
- */
-async function triggerDailyGrant(c?: cred.Credentials): Promise<Record<string, unknown>> {
+export function parseDailyPointClaim(data: Record<string, unknown>): DailyPointClaim | null {
+  const raw = data["daily_point_claim"];
+  if (!isRecord(raw)) return null;
+  const status = typeof raw["status"] === "string" ? raw["status"].trim().toLowerCase() : "";
+  return {
+    enabled: raw["enabled"] !== false,
+    claimable: status === "claimable" || status === "available",
+    claimedToday: status === "claimed" || status === "done" || status === "finished",
+    points: num(raw["points"]),
+  };
+}
+
+/** 读 `setting_info`（`platform` 头必需），返回 `data` 对象。 */
+async function fetchSettingInfo(c?: cred.Credentials): Promise<Record<string, unknown>> {
   const credential = c ?? cred.load();
   const { result } = await getJsonAuthed(upstream.settingInfoUrl(), credential, {
     platform: true,
@@ -302,10 +285,7 @@ async function triggerDailyGrant(c?: cred.Credentials): Promise<Record<string, u
   if (result.status >= 400 || result.code !== 0) {
     throw new CreditsError(`setting_info failed: HTTP ${result.status} code=${result.code} ${result.message}`);
   }
-  return {
-    popups: result.data["point_grant_popups"] ?? null,
-    toast: result.data["point_grant_toast"] ?? null,
-  };
+  return result.data;
 }
 
 // ── 签到 / 领取能力（共享层 CLI 的 `<cid> checkin` 用；见 SigninModule 契约）─────────
@@ -314,53 +294,76 @@ import type { QuotaPeriod, SigninModule } from "@modelmux/gateway";
 import { isRecord } from "@modelmux/gateway";
 
 /**
- * 每日签到（`<cid> checkin`）。
+ * 每日积分（`<cid> checkin`）。
  *
- * 语义对齐上游真实链路：**触发**（`setting_info`，按天幂等）+ **核对**（账单里
- * 今天有没有入账）。`ok` 的口径是「**触发成功**」—— 触发端点按天幂等，就是官方桌面端
- * 每次启动做的那一下；账单是**异步**入账的，把它当成功前提会让自动签到在「已触发、
- * 账单未入账」时连记 3 次失败并当日熔断，之后连入账了也看不到（2026-11-16 raccoon
- * 面板卡在「未签到」即此）。因此：触发成功即 `ok: true`，入账情况写在 summary 里，
- * 「今天领到多少」仍以账单为准（`status()` 的 `claimedToday` 只认账单）。
+ * 上游 2026-12-09 起把每日积分改成**网页端手动领取**（含阿里云滑块验证，见
+ * PROTOCOL §6.2）：`setting_info` 不再发放，只回报 `daily_point_claim` 状态。因此：
+ *
+ *   - `status()` 按该字段报「可领 / 已领」，`claimable` 恒为 `false` —— 它的语义是
+ *     「网关**不能**代领」；置 `true` 会让自动签到去调 `claim()`、连记失败并当日熔断
+ *   - `claim()` 不再调触发器假装成功：那会在共享层台账里写进假签到（2026-12-16 实测
+ *     触发回 200 但账单无入账，旧实现连续多日报 `ok: true`）
+ *   - 人工入口由 summary 直接给出，不代替用户过验证码
  */
 
-/** 每日发放额（积分）：PROTOCOL §6.1 账单实测的固定值（触发成功、账单未入账时报它）。 */
+/** 每日发放额（积分）：PROTOCOL §6.1 账单实测的固定值（上游没给数字时报它）。 */
 const RACCOON_DAILY_POINTS = 300;
+
+/**
+ * 每日积分人工领取入口。
+ *
+ * 上游 2026-12-09 起领取动作绑在网页端「领取积分」按钮上（滑块验证与领取在同一个
+ * 官方回调里完成），纯 token 调不出结果 —— 见 PROTOCOL §6.2。
+ */
+export const MANUAL_CLAIM_URL = "https://xiaohuanxiong.com/work";
 
 export const signin: SigninModule = {
   async status() {
     const c = cred.load(); // 未登录时抛 NotLoggedInError：别把"没登录"显示成"可领"
-    let grants: DailyGrant[];
+    let claim: DailyPointClaim | null;
     try {
-      grants = await todayGrants(c);
+      claim = parseDailyPointClaim(await fetchSettingInfo(c));
     } catch (err) {
       // 查不到 ≠ 没领 —— 报「不知道」，不报「可领」
       return {
         claimable: null,
         claimedToday: null,
         daily: true,
-        summary: `账单查询失败，今日是否已签未知（${String(err)}）`,
+        summary: `领取状态查询失败，今日是否已签未知（${String(err)}）`,
       };
     }
-    const total = grants.reduce((sum, g) => sum + g.points, 0);
-    if (grants.length > 0) {
+    if (claim === null) {
+      return {
+        claimable: null,
+        claimedToday: null,
+        daily: true,
+        summary: "上游未回报 daily_point_claim，无法判断今日领取状态",
+      };
+    }
+    const amount = claim.points ?? RACCOON_DAILY_POINTS;
+    if (claim.claimedToday) {
       return {
         claimable: false,
         claimedToday: true,
         daily: true,
-        summary: `今日已入账 ${total} 积分（${grants.map((g) => `${g.name} +${g.points}`).join("、")}）`,
-        // 账单里今天的入账总额就是「今天签到领到多少」（领取接口本身不回数字）
-        reward: { amount: total, unit: "积分" },
-        items: grants.map((g) => ({ name: g.name, points: g.points, at: g.at })),
+        summary: `今日已领取 ${amount} 积分`,
+        reward: { amount, unit: UNIT },
+      };
+    }
+    if (claim.claimable) {
+      return {
+        claimable: false,
+        claimedToday: false,
+        daily: true,
+        dailyReward: { amount, unit: UNIT },
+        summary: `今日 ${amount} 积分可领，需在网页端手动领取（含滑块验证）：${MANUAL_CLAIM_URL}`,
       };
     }
     return {
-      claimable: true,
+      claimable: false,
       claimedToday: false,
       daily: true,
-      // 渠道公布的每日发放额（实测常量）：触发成功即可报数，不必等账单入账（界面不标「估算」）
-      dailyReward: { amount: RACCOON_DAILY_POINTS, unit: "积分" },
-      summary: "今日还没有入账记录（checkin 会触发一次发放；上游按天幂等，重复执行不会重复入账）",
+      summary: claim.enabled ? "上游今天没有可领的每日积分" : "上游未开启每日积分活动",
     };
   },
   async claim() {
@@ -370,42 +373,30 @@ export const signin: SigninModule = {
     } catch (err) {
       return { ok: false, summary: String(err) };
     }
-    // ① 触发发放（按天幂等）
-    let notify: Record<string, unknown>;
+    let claim: DailyPointClaim | null;
     try {
-      notify = await triggerDailyGrant(c);
+      claim = parseDailyPointClaim(await fetchSettingInfo(c));
     } catch (err) {
-      return { ok: false, summary: `触发发放失败: ${String(err)}`, detail: { error: String(err) } };
+      return { ok: false, summary: `领取状态查询失败: ${String(err)}` };
     }
-    // ② 账单核对（入账异步，可能晚于触发）
-    let grants: DailyGrant[];
-    try {
-      grants = await todayGrants(c);
-    } catch (err) {
+    if (claim === null) {
       return {
-        ok: true,
-        summary: `已触发发放；账单核对失败，入账待确认（${String(err)}）`,
-        // 账单拿不到时的如实数字：渠道公布的每日发放额（PROTOCOL §6.1 实测），不估算
-        reward: { amount: RACCOON_DAILY_POINTS, unit: "积分" },
-        detail: { notify, error: String(err) },
+        ok: false,
+        summary: `上游未回报 daily_point_claim，请在 ${MANUAL_CLAIM_URL} 手动确认并领取`,
       };
     }
-    if (grants.length === 0) {
+    const amount = claim.points ?? RACCOON_DAILY_POINTS;
+    if (claim.claimedToday) {
+      return { ok: true, summary: `今日已领取 ${amount} 积分`, reward: { amount, unit: UNIT } };
+    }
+    if (claim.claimable) {
+      // 上游要求人工过阿里云滑块：这里绝不能返回 ok，否则共享层台账会记成「今天已签」
       return {
-        ok: true,
-        summary: "已触发发放，入账待账单确认（今天领到多少以账单为准）",
-        reward: { amount: RACCOON_DAILY_POINTS, unit: "积分" },
-        detail: { notify },
+        ok: false,
+        summary: `今日 ${amount} 积分需在网页端手动领取（含滑块验证）：${MANUAL_CLAIM_URL}`,
       };
     }
-    const total = grants.reduce((sum, g) => sum + g.points, 0);
-    return {
-      ok: true,
-      summary: `签到成功，今日已入账 ${total} 积分`,
-      // 账单核对出的入账总额就是本次领到的额度（单位沿用上游的「积分」）
-      reward: { amount: total, unit: "积分" },
-      detail: { notify, grants },
-    };
+    return { ok: false, summary: "上游今天没有可领的每日积分" };
   },
 };
 
