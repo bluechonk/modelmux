@@ -124,10 +124,21 @@ describe("写入容错", () => {
 });
 
 describe("读取容错", () => {
-  it("listLogFiles：悬空软链的 stat 失败被跳过", () => {
+  it("listLogFiles：悬空软链的 stat 失败被跳过", (t) => {
     const link = join(logsRoot(), "dangling.log");
     mkdirSync(logsRoot(), { recursive: true });
-    symlinkSync(join(root, "missing-target"), link, "file");
+    try {
+      symlinkSync(join(root, "missing-target"), link, "file");
+    } catch (err) {
+      const code = (err as { code?: string }).code ?? "";
+      // Windows 未开 Developer Mode（或进程没有 SeCreateSymbolicLinkPrivilege）时建不了
+      // 软链：这是环境能力缺失，不是被测行为失败。跳过并写明原因，别把机器配置当成红。
+      if (code === "EPERM" || code === "EACCES" || code === "ENOSYS") {
+        t.skip(`本机不允许创建软链（${code}），跳过悬空软链用例`);
+        return;
+      }
+      throw err;
+    }
     const files = listLogFiles();
     assert.ok(Array.isArray(files));
     assert.equal(files.some((f) => f.path === link), false);
