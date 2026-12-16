@@ -101,9 +101,8 @@ export function signinRows(
       reward !== null && reward.amount > 0
         ? ` +${reward.amount.toLocaleString("en-US")}${reward.unit === "" ? "" : ` ${reward.unit}`}`
         : "";
-    // 跨窗口对比（carry）是最弱口径：标注「估算」，不把它伪装成渠道自报的准确数字
-    const estimate = source === "carry" && amount !== "" ? "（估算）" : "";
-    return [{ label: "今日签到", value: `${clock === "" || clock === "-" ? "已签到" : `已签到 ${clock}`}${amount}${estimate}` }];
+    // 跨窗口对比（carry）是最弱口径，但展示与其他口径同形，不另加标注（见 BILLING-REFRESH §7）
+    return [{ label: "今日签到", value: `${clock === "" || clock === "-" ? "已签到" : `已签到 ${clock}`}${amount}` }];
   }
   // 上游明确「没有可领的」：如实说「今日无可领」，不冒充「你还没签」
   if (probe !== null && probe.claimable === false) {

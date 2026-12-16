@@ -441,7 +441,7 @@ web 页入口这类**低频查阅项**统一收进齿轮弹窗 —— 客户端�
     | 上游明确无可领活动 | `今日无可领`（不附上游原话） |
     | 其余 | `未签到` |
 
-  - 额度按四口径阶梯取：渠道自报 `reward` → 渠道公布每日发放额 `dailyReward` → 领取前后实测差值 `delta` → 跨额度窗口对比 `carry`。前三者都拿不到才用 `carry`，此时追加「（估算）」；没涨或查不到就不显示，不编 0。
+- 额度按四口径阶梯取：渠道自报 `reward` → 渠道公布每日发放额 `dailyReward` → 领取前后实测差值 `delta` → 跨额度窗口对比 `carry`。前三者都拿不到才用 `carry`，展示与其他口径同形、不追加标注；没涨或查不到就不显示，不编 0。
   - 字段 `supported` / `per_account` / `claimed_today` / `at` / `reward` / `reward_source` / `probe` 由 `accounts` 命令透出；探测结论由自动签到调度器落盘（`signin-ledger.recordProbe`，当天有效）。
   - 旧版本写的记录（无 `reward` 字段）与异步入账由调度器有界重试补回（只对当天记录，最多 `REWARD_MAX_TRIES = 4` 次；补完写 `null` 表示「问过但报不出」）。口径见 [POOL-ARCHITECTURE.md](./POOL-ARCHITECTURE.md) §3.6。
 - **冷却 / 熔断到点时刻**：只给**具体恢复时刻**（`冷却中 · 今天 20:46 恢复`，跨天自动补日期

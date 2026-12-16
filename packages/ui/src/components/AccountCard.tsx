@@ -738,11 +738,11 @@ export function AccountCard({
 }
 
 /**
- * 额度详情（悬停面板的内容）：全部取上游账单字段 —— 剩余额度、今日消耗、今日 tokens、
- * 今日首次账单（即进度条的 100% 基准）。推不出的显示 `-`，不猜。
+ * 额度详情（悬停面板的内容）：剩余额度优先用「上次账单 − usage 累计消耗」的推算值，
+ * 其余字段取上游账单原值（今日消耗、今日 tokens、今日首次账单）。推不出的显示 `-`，不猜。
  *
- * 「剩余额度」优先用**估算值**（上次账单 − usage 累计消耗），并标注「估算」：
- * 它比账单更新（分钟级 vs 分钟级轮询之间），但不是上游权威数字，不能冒充准确值。
+ * 推算值与其他数值同形展示、不另加标注：它比账单更新（两次轮询之间也能反映消耗），
+ * 口径与取舍见 docs/BILLING-REFRESH.md §7。
  */
 function quotaDetailRows(
   credits: AccountCredits | null | undefined,
@@ -762,10 +762,9 @@ function quotaDetailRows(
   const fmt = (value: number): string => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   const firstBill = baseline ? fmt(Number(baseline.remain)) : "-";
   const estimatedUsable = typeof estimated === "number" && Number.isFinite(estimated) ? estimated : null;
-  const remainText =
-    estimatedUsable !== null
-      ? `${quotaAmount({ remain: estimatedUsable } as AccountCredits, unsupported)}（估算）`
-      : quotaAmount(credits, unsupported);
+  const remainView =
+    estimatedUsable !== null ? ({ remain: estimatedUsable } as AccountCredits) : credits;
+  const remainText = quotaAmount(remainView, unsupported);
   const rows = [
     { label: "剩余额度", value: remainText },
     { label: "今日消耗", value: used === null ? "-" : fmt(used) },

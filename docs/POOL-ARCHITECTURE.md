@@ -815,7 +815,7 @@ interface CredModule {
 | `channel` | 渠道自报：`SigninOutcome.reward` / `SigninStatus.reward`（raccoon 账单、traecn 状态端点、qoder 活动记录的 `benefit.amount`） | 直接进台账 |
 | `daily` | 渠道公布的**每日发放额度**（`SigninStatus.dailyReward`，如 loomy 每天 5000）—— 签到动作本身就是当日额度的发放时用最直接 | 上游不回报入账额时的权威口径 |
 | `delta` | 领取**前后各查一次额度**的差值（`balance.before/after` 落台账）；事后重试时取「领取当时的 after」与「当下余额」的**较大者**，避免两次轮询之间的消耗把奖励算少 | 异步入账时事后补回 |
-| `carry` | **跨额度窗口对比**：上一窗口最后余额（`pool-usage` 的 `prev`）→ 当下；要求两次单位一致 | 最弱口径，只在前三者都拿不到时用；界面标注「估算」 |
+| `carry` | **跨额度窗口对比**：上一窗口最后余额（`pool-usage` 的 `prev`）→ 当下；要求两次单位一致 | 最弱口径，只在前三者都拿不到时用；界面不额外标注 |
 
 规则：
 

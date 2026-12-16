@@ -127,7 +127,7 @@ describe("signinRows：今日签到行", () => {
     assert.match(zero[0]!.value, /^已签到 \d{2}:\d{2}:\d{2}$/, "0 额度不显示（会让人以为签了没给）");
   });
 
-  it("跨窗口对比（carry）得到的额度标注「估算」，不伪装成准确数字", () => {
+  it("跨窗口对比（carry）的额度照常展示，不出现「估算」字样", () => {
     const rows = signinRows(
       channel({
         claimed_today: true,
@@ -137,10 +137,10 @@ describe("signinRows：今日签到行", () => {
       }),
       pool(null),
     );
-    assert.match(rows[0]!.value, /^已签到 \d{2}:\d{2}:\d{2} \+1,200 积分（估算）$/);
+    assert.match(rows[0]!.value, /^已签到 \d{2}:\d{2}:\d{2} \+1,200 积分$/);
   });
 
-  it("按账号渠道：读该账号自己的来源，carry 同样标「估算」", () => {
+  it("按账号渠道：读该账号自己的来源，carry 同样照常展示", () => {
     const info = channel({
       per_account: true,
       claimed_today: true,
@@ -151,10 +151,10 @@ describe("signinRows：今日签到行", () => {
       info,
       pool({ claimed_today: true, at: "2026-11-06T01:02:03.000Z", reward: { amount: 1200, unit: "积分" }, reward_source: "carry" }),
     );
-    assert.match(rows[0]!.value, /\+1,200 积分（估算）$/, "按账号读账号级的来源");
+    assert.match(rows[0]!.value, /\+1,200 积分$/, "按账号读账号级的来源");
   });
 
-  it("渠道自报 / 每日额度 / 前后实测的额度不标注「估算」", () => {
+  it("所有来源口径的展示都不带「估算」字样", () => {
     for (const source of ["channel", "daily", "delta"] as const) {
       const rows = signinRows(
         channel({
@@ -165,7 +165,7 @@ describe("signinRows：今日签到行", () => {
         }),
         pool(null),
       );
-      assert.doesNotMatch(rows[0]!.value, /估算/, `${source} 是实测口径，不标估算`);
+      assert.doesNotMatch(rows[0]!.value, /估算/, `${source} 口径不应出现「估算」`);
     }
   });
 

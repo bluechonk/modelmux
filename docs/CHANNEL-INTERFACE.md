@@ -485,7 +485,7 @@ upstream.setModelMetaLookup((key) => catalog.metaOfKey(key));
 | 1 | `claim()` / `status()` 的 `reward: {amount, unit}` | 渠道自报的发放额 |
 | 2 | `status().dailyReward` | 每日发放额度的公布值，适用于「签到即当日额度发放」的渠道（loomy 每天 5000） |
 | 3 | 领取前后各查一次额度的差值 | 前两档都没有时由共享层补 |
-| 4 | 跨额度窗口对比 | 最弱口径，界面标「估算」 |
+| 4 | 跨额度窗口对比 | 最弱口径，界面按普通数值展示 |
 
 - `status()` **不接受 credential**（拿的是当前生效账号）：`perAccount` 渠道只能用它取与账号无关的字段（如 `dailyReward`），不要把账号相关的数字写进别的账号的台账。
 - `status().resetAt` / `windowStartsAt`（可选）声明当前签到窗口的结束与开始时刻（epoch ms）。日界不是本地 0 点的渠道（qoder 系上游是 10:00 UTC+8）必须给，否则当天活动永远领不到。

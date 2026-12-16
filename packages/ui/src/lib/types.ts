@@ -169,7 +169,7 @@ export interface AccountSignin {
   at: string | null;
   /** 今天领到多少额度；渠道报不出数值时为 null。 */
   reward?: { amount: number; unit: string } | null;
-  /** 额度数值来源；`carry`（跨窗口对比）是估算，界面会标注。 */
+  /** 额度数值来源；`carry`（跨窗口对比）是由余额推算的口径。 */
   reward_source?: SigninRewardSource | null;
   /** 最近一次上游探测结论（当天有效）。 */
   probe?: SigninProbe | null;
@@ -203,7 +203,7 @@ export interface ChannelSignin {
   at: string | null;
   /** 今天领到多少额度；渠道报不出数值时为 null。 */
   reward?: { amount: number; unit: string } | null;
-  /** 额度数值来源；`carry`（跨窗口对比）是估算，界面会标注。 */
+  /** 额度数值来源；`carry`（跨窗口对比）是由余额推算的口径。 */
   reward_source?: SigninRewardSource | null;
   /** 最近一次上游探测结论（当天有效）。 */
   probe?: SigninProbe | null;
