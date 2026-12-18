@@ -40,8 +40,11 @@ describe("stop：终止记录写入日志", () => {
   });
 
   it("成功停止后日志追加 stop 行（原有内容保留），PID 文件清除", async () => {
-    // 一个活着的本地进程冒充网关守护进程
-    const dummy = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    // 一个活着的本地进程冒充网关守护进程。stop 会核对命令行身份（cli.js + supervise），
+    // 所以假进程必须与真实监督者同形：临时脚本名叫 cli.js、参数带 supervise。
+    const dummyEntry = join(root, "cli.js");
+    writeFileSync(dummyEntry, "setTimeout(() => {}, 60000);\n", "utf8");
+    const dummy = spawn(process.execPath, [dummyEntry, "supervise"], { stdio: "ignore" });
     try {
       const pidPath = join(root, "gateway.pid");
       const logPath = lifecyclePath(root);
@@ -79,5 +82,21 @@ describe("stop：终止记录写入日志", () => {
     assert.equal(code, 0, "已死的实例按已停止处理");
     const last = readFileSync(logPath, "utf8").trim();
     assert.ok(last.includes(`"event":"stop"`), `日志应有终止记录：${last}`);
+  });
+
+  it("陈旧 PID 被无关进程复用：不结束该进程，只清 PID 文件", async () => {
+    // PID 复用防护：活着的进程命令行不是 modelmux 监督者 → 不能杀
+    const foreign = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    try {
+      const pidPath = join(root, "gateway.pid");
+      writeFileSync(pidPath, String(foreign.pid), "utf8");
+      const before = foreign.exitCode;
+      const code = await stop({ quiet: true, addr: "127.0.0.1:1" });
+      assert.equal(code, 0, "无网关可停 → 0");
+      assert.equal(foreign.exitCode, before, "无关进程不能被结束");
+      assert.ok(!existsSync(pidPath), "陈旧 PID 文件应被清理");
+    } finally {
+      foreign.kill("SIGKILL");
+    }
   });
 });

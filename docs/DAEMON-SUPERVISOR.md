@@ -65,6 +65,10 @@ worker 的 IPC 断开走既有 `shutdown()` 优雅停机（资源关闭 + `{"eve
 
 - 渠道级在 `<root>/channels/<cid>/`，仓库级在 `<root>/`（与日志同层，见 STORAGE-CONVENTION）。
 - 陈旧构建判定读哪一份 pid 文件、如何避免误报，见 [CONTRACT-TS.md](./CONTRACT-TS.md) §5.1。
+- **PID 复用核对**：`start` / `stop` 在结束 PID 文件里的进程前核对命令行 —— 必须是
+  `cli.js`/`cli.bundle.js` + `supervise`（worker 为 `serve`）。进程退出后 PID 会被系统
+  复用（2026-12-17 实测：休眠重启后 `gateway.pid` 的 21400 成了无关程序），只凭存活
+  会误杀；核对不上就只清陈旧 PID 文件。
 
 ## 6. 实现落点
 

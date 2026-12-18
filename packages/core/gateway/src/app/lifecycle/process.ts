@@ -6,7 +6,7 @@
  * （supervisor 不再需要为了拿 killTree 而 import 整个 daemon）。
  */
 
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -167,6 +167,67 @@ export function readPid(scope: Scope): number {
   } catch {
     return 0;
   }
+}
+
+/**
+ * 读任意进程的**命令行**（只用于 PID 文件里的进程身份核对）。
+ *
+ * 为什么需要它：`pidAlive` 只证明「存在这个 PID 的进程」，进程退出后 PID 会被系统复用
+ * （2026-12-17 实测：休眠重启后 `gateway.pid` 的 21400 成了「小黑盒.exe」）。清理陈旧
+ * PID 前必须确认它还是我们的 supervisor / worker，否则会误杀无关程序。
+ *
+ * 读不到（进程不存在 / 无权限 / 查询失败）返回 `null` —— 调用方按「不是我们的」处理。
+ */
+export function processCommandLine(pid: number): string | null {
+  if (!Number.isFinite(pid) || pid <= 0) return null;
+  try {
+    if (process.platform === "win32") {
+      const script =
+        '$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8;' +
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}" -ErrorAction SilentlyContinue).CommandLine`;
+      const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 5_000,
+      });
+      const line = out.trim();
+      return line === "" ? null : line;
+    }
+    try {
+      const raw = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      const line = raw.replace(/\0/g, " ").trim();
+      if (line !== "") return line;
+    } catch {
+      /* 没有 /proc（macOS / BSD）→ 退回 ps */
+    }
+    const out = execFileSync("ps", ["-p", String(pid), "-o", "args="], {
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    const line = out.trim();
+    return line === "" ? null : line;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 命令行是否属于 modelmux 的指定内部角色（`supervise` 监督者 / `serve` worker）。
+ *
+ * 两段判据：参数里有对应子命令；脚本入口是 `cli.js` / `cli.bundle.js`（`mx start`
+ * 与监督者 spawn worker 的两种入口形态）或回落的 `cli/index.js`。
+ * 导出仅供测试与 daemon 使用；判据刻意保守 —— 误判成「不是」只会漏清一个陈旧 PID，
+ * 误判成「是」会杀掉无关进程。
+ */
+export function isModelmuxRoleCommandLine(
+  commandLine: string | null | undefined,
+  role: "supervise" | "serve",
+): boolean {
+  if (typeof commandLine !== "string") return false;
+  const line = commandLine.trim();
+  if (line === "") return false;
+  if (!new RegExp(`(?:^|[\\s"])${role}(?:[\\s"]|$)`).test(line)) return false;
+  return /(?:^|[/\\\s"'])cli(?:\.bundle)?\.js(?:["'\s]|$)|(?:^|[/\\\s"'])cli[/\\]index\.js(?:["'\s]|$)/i.test(line);
 }
 
 /**

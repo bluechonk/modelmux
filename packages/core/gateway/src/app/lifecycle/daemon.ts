@@ -49,7 +49,9 @@ import {
   probe,
   gatewayHealthy,
   foreignServiceOnPort,
+  isModelmuxRoleCommandLine,
   pidAlive,
+  processCommandLine,
   readPid,
   killTree,
   cliEntry,
@@ -172,13 +174,19 @@ export async function start(options: StartOptions = {}): Promise<number> {
     return 0;
   }
 
-  // PID 文件指向活进程但不健康（僵尸实例）：先清掉再拉起，否则端口自愈会撞上它
+  // PID 文件指向活进程但不健康（僵尸实例）：先清掉再拉起，否则端口自愈会撞上它。
+  // 「活着」不等于「还是我们」：PID 会被系统复用（2026-12-17 实测休眠重启后旧 PID
+  // 成了无关程序），先核对命令行是 modelmux 监督进程才结束它；否则只清陈旧 PID 文件。
   const pid = readPid(scope);
   if (pid && pidAlive(pid)) {
-    log(`结束不健康的守护实例 (PID ${pid})...`);
-    const dead = await killTree(pid);
-    if (dead) recordStop(scope, pid);
-    else log(`警告：旧实例 (PID ${pid}) 未能结束，新实例可能无法绑定端口`);
+    if (isModelmuxRoleCommandLine(processCommandLine(pid), "supervise")) {
+      log(`结束不健康的守护实例 (PID ${pid})...`);
+      const dead = await killTree(pid);
+      if (dead) recordStop(scope, pid);
+      else log(`警告：旧实例 (PID ${pid}) 未能结束，新实例可能无法绑定端口`);
+    } else {
+      log(`旧 PID 文件 (PID ${pid}) 不是 modelmux 监督进程，仅清理 PID 文件、不结束该进程`);
+    }
   }
   try {
     unlinkSync(scope.pidPath());
@@ -288,11 +296,22 @@ export async function stop(options: { quiet?: boolean; addr?: string; cid?: stri
   const { quiet = false } = options;
   const scope = scopeOf(options.cid);
   const addr = options.addr ?? defaultAddr(options.cid);
-  const pid = readPid(scope);
   const name = scope.name;
   const log = (m: string): void => {
     if (!quiet) console.log(`[${name}] ${m}`);
   };
+  let pid = readPid(scope);
+  // PID 文件指向的必须是 modelmux 监督进程才能结束（PID 会被系统复用）；
+  // 不匹配按陈旧 PID 文件处理 —— 不结束无关进程，后续按「没有 PID 文件」分支判断。
+  if (pid && pidAlive(pid) && !isModelmuxRoleCommandLine(processCommandLine(pid), "supervise")) {
+    log(`旧 PID 文件 (PID ${pid}) 不是 modelmux 监督进程，不结束该进程`);
+    pid = 0;
+    try {
+      unlinkSync(scope.pidPath());
+    } catch {
+      /* 已被清掉 */
+    }
+  }
 
   if (!pid) {
     if (await gatewayHealthy(addr)) {
@@ -319,7 +338,15 @@ export async function stop(options: { quiet?: boolean; addr?: string; cid?: stri
   recordStop(scope, pid);
 
   // ② worker 兜底：监督者死了，worker 应因 IPC 断开自退；留出优雅停机窗口再补刀
-  const workerPid = readPidAt(scope.workerPidPath());
+  const workerPidRaw = readPidAt(scope.workerPidPath());
+  const workerPid =
+    workerPidRaw && pidAlive(workerPidRaw) &&
+    isModelmuxRoleCommandLine(processCommandLine(workerPidRaw), "serve")
+      ? workerPidRaw
+      : 0;
+  if (workerPidRaw && pidAlive(workerPidRaw) && workerPid === 0) {
+    log(`旧 worker PID 文件 (PID ${workerPidRaw}) 不是 modelmux worker，不结束该进程`);
+  }
   if (workerPid && pidAlive(workerPid)) {
     let selfGone = false;
     const deadline = Date.now() + 3000;

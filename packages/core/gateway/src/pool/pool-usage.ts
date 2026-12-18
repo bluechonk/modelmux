@@ -24,7 +24,7 @@ import {
 import { normalizeCredentialShape } from "../runtime/credential-shape.js";
 import { noteOnce } from "../runtime/paths.js";
 import { poolStore } from "../runtime/pool-store.js";
-import { timerJumpSeconds, timerJumped } from "../runtime/resume-guard.js";
+import { createResumeHold } from "../runtime/resume-guard.js";
 import { aggregateModelTps, listAccessDates, localDate } from "../runtime/log-store.js";
 
 /** 账单缓存有效期：8 小时 ≈ 一天三次。 */
@@ -1668,6 +1668,15 @@ export function maybeRefreshBilling(logger: (m: string) => void = () => {}): voi
  */
 export const BILLING_REFRESH_INTERVAL_MS = SCHEDULER_TICK_MS;
 
+/**
+ * 睡眠 / 休眠恢复后的静默窗口：检测到挂起恢复后这么久内不发起后台账单查询。
+ *
+ * 2026-12-17 实测休眠唤醒：26 秒时整轮 15 个账号 `fetch failed`、WLAN 受限连接
+ * 告警持续到 37 秒。只跳一轮（15 秒）填不满这个窗口；60 秒后网络通常已稳定，
+ * 代价是额度最多晚一分钟刷新。见 docs/BILLING-REFRESH.md §3。
+ */
+export const RESUME_SETTLE_MS = 60_000;
+
 /** 解析间隔（环境变量覆盖；非法值回落默认）。 */
 function refreshIntervalMs(): number {
   const raw = process.env["MODELMUX_BILLING_REFRESH_MS"];
@@ -1702,18 +1711,18 @@ export function startBillingRefresher(
     logger("billing refresher disabled (MODELMUX_BILLING_REFRESH_MS=0)");
     return;
   }
-  /** 上一轮 tick 的时刻；`0` = 还没开始。用来识别「进程被系统挂起后恢复」（见 §3）。 */
-  let lastTickAt = 0;
+  const resumeHold = createResumeHold(interval, RESUME_SETTLE_MS);
   const runRound = (): void => {
-    const now = Date.now();
-    const jumped = timerJumped(lastTickAt, now, interval);
-    const gapSeconds = timerJumpSeconds(lastTickAt, now, interval);
-    lastTickAt = now;
-    if (jumped) {
-      // 刚从睡眠 / 休眠恢复：DNS 与网卡往往还没就绪（2026-12-16 实测唤醒后约 4s 内
-      // 解析失败），这一轮必然全失败，只会在错误日志里刷一屏 fetch failed。
-      // 跳过它 —— 下一个 tick 自然落在网络可用之后，代价是额度最多晚 15s 刷新。
-      logger(`info: billing refresh skipped after resume (gap ${gapSeconds}s)`);
+    const verdict = resumeHold.tick(Date.now());
+    if (verdict.jumped) {
+      // 从睡眠 / 休眠恢复：DNS 与网卡还要一段时间才就绪（2026-12-17 实测约 30–40 秒）。
+      // 整个稳定窗口内都静默，不只是跳过这一轮 —— 否则 15 秒后的下一轮仍会全失败。
+      logger(
+        `info: billing refresh deferred after resume (gap ${verdict.gapSeconds}s, settle ${Math.round(RESUME_SETTLE_MS / 1000)}s)`,
+      );
+      return;
+    }
+    if (verdict.skip) {
       return;
     }
     void runScheduledRefresh(logger)

@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { timerJumpSeconds, timerJumped } from "../dist/runtime/resume-guard.js";
+import { createResumeHold, timerJumpSeconds, timerJumped } from "../dist/runtime/resume-guard.js";
 
 describe("timerJumped（挂起恢复判据）", () => {
   it("计划间隔附近的抖动不算跳变", () => {
@@ -50,5 +50,55 @@ describe("timerJumpSeconds（日志口径）", () => {
 
   it("没跳变时恒为 0", () => {
     assert.equal(timerJumpSeconds(1_000, 1_500, 2_000), 0);
+  });
+});
+
+describe("createResumeHold（唤醒后静默窗口）", () => {
+  it("首次 tick 不跳过；正常节奏不跳过", () => {
+    const hold = createResumeHold(15_000, 60_000);
+    assert.equal(hold.tick(1_000).skip, false);
+    assert.equal(hold.tick(16_000).skip, false);
+    assert.equal(hold.tick(31_000).skip, false);
+  });
+
+  it("检出跳变后整个窗口内都跳过，不只是这一轮", () => {
+    const hold = createResumeHold(15_000, 60_000);
+    hold.tick(1_000);
+    hold.tick(16_000);
+    const jumpedAt = 16_000 + 30_595_000;
+    const jump = hold.tick(jumpedAt);
+    assert.deepEqual(jump, { skip: true, jumped: true, gapSeconds: 30_595 });
+    assert.equal(hold.tick(jumpedAt + 15_000).skip, true, "15 秒的后一轮仍应在窗口内");
+    assert.equal(hold.tick(jumpedAt + 30_000).skip, true);
+    assert.equal(hold.tick(jumpedAt + 45_000).skip, true);
+    assert.equal(hold.tick(jumpedAt + 60_000).skip, false, "窗口到点恢复");
+  });
+
+  it("窗口内再次跳变会把终点顺延", () => {
+    const hold = createResumeHold(15_000, 60_000);
+    hold.tick(1_000);
+    hold.tick(16_000);
+    const firstJumpAt = 16_000 + 30_000_000;
+    hold.tick(firstJumpAt);
+    const second = hold.tick(firstJumpAt + 40_000); // 又睡了一次：窗口顺延到 second+60s
+    assert.deepEqual(second, { skip: true, jumped: true, gapSeconds: 40 });
+    const end = firstJumpAt + 40_000 + 60_000;
+    assert.equal(hold.tick(end - 45_000).skip, true);
+    assert.equal(hold.tick(end - 30_000).skip, true);
+    assert.equal(hold.tick(end - 15_000).skip, true);
+    assert.equal(hold.tick(end).skip, false);
+  });
+
+  it("settleMs 为 0 时只跳过跳变那一轮", () => {
+    const hold = createResumeHold(15_000, 0);
+    hold.tick(1_000);
+    assert.equal(hold.tick(100_000).skip, true);
+    assert.equal(hold.tick(115_000).skip, false);
+  });
+
+  it("非法 expectedMs 不产生跳变，也不进入窗口", () => {
+    const hold = createResumeHold(0, 60_000);
+    assert.equal(hold.tick(1_000).skip, false);
+    assert.equal(hold.tick(10_000_000).skip, false);
   });
 });
