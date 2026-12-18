@@ -17,7 +17,7 @@
       ],
       "channels": {
         "traecn": "deepseek-v4.1-flash",
-        "loomy": "DeepSeek-V4.1-Flash",
+        "loomy": "deepseek-v4.1-flash-1214",
         "workbuddy": "deepseek-v4.1-flash",
         "raccoon": "sn-deepseek-v4-1-flash-1017",
         "codebuddycn": "deepseek-v4.1-flash",

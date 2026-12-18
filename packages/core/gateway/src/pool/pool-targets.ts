@@ -26,8 +26,8 @@ import { priorityOf, totalRemainOf } from "./pool-usage.js";
 const EXPOSED_TTL_MS = 30_000;
 const exposedCache = new Map<string, { ids: string[]; at: number }>();
 
-/** 读某渠道目录暴露的模型 id（带 TTL 缓存）。 */
-function exposedIdsOf(cid: string, channel: Channel): string[] {
+/** 读某渠道目录暴露的模型 id（带 30s TTL 缓存；候选收集与上游名回落校验共用）。 */
+export function exposedIdsOf(cid: string, channel: Channel): string[] {
   const now = Date.now();
   const hit = exposedCache.get(cid);
   if (hit && now - hit.at < EXPOSED_TTL_MS) return hit.ids;

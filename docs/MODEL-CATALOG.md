@@ -79,7 +79,9 @@ packages/core/gateway/models.json  # 随包**在册全集**（bundle 后复制�
 - 目录（`catalog.exposedIds()`，带 30s 缓存）认出来的渠道进候选 —— 上游能力变了候选自动跟着变；
 - 注册表是**兜底**：新装 / 未登录 / 目录还没拉到时目录可能是空的，这时按注册表声明兜住，
   不至于让本来能跑的渠道从候选里消失；
-- 上游模型名优先取 `catalog.resolveModel()`，目录不认时回落注册表 `channels[cid]`；
+- 上游模型名优先取 `catalog.resolveModel()`，目录不认时回落注册表 `channels[cid]`。
+  回落值必须在该渠道当前 `exposedIds()` 里；上游改名后旧 slug（或旧用户文件覆盖的旧 slug）
+  不在目录里时，按规范名找当前条目顶上；找不到就判该候选不可用，不把旧 slug 发出去；
 - `/v1/models` 的规格 = 注册表的 `contextWindow` / `maxOutput`。
 
 渠道配置的 `priorityTier` / `priorityWeight` / `capabilities.queue` 决定候选顺序（见
