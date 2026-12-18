@@ -237,7 +237,7 @@ describe("model spec：聚合 + 全局规格 + 逐渠道", () => {
   it("家族外模型名 → 明确报未知并列出可用模型", async () => {
     // 守住另一半：不在册的名字必须明确报未知，而不是静默给出空规格。
     setChannel(makeChannel("alpha"));
-    const r = await run(["model", "spec", "qwen3.8-flash"]);
+    const r = await run(["model", "spec", "longcat-2.5"]);
     assert.equal(r.code, 2, r.err);
     assert.ok(r.err.includes("未知模型"), r.err);
     assert.ok(r.err.includes("deepseek-v4.1-flash"), "应列出可用模型");

@@ -90,7 +90,9 @@ describe("2. 模型家族：canonical 归并 + 别名", () => {
     assert.equal(canonicalOf("DeepSeek-V4.1-Flash"), "deepseek-v4.1-flash");
     assert.equal(canonicalOf("sn-deepseek-v4-1-flash"), "deepseek-v4.1-flash");
     assert.equal(canonicalOf("DeepSeek-V4-Flash-Official"), null, "v4-flash 已移出家族");
-    assert.equal(canonicalOf("deepseek-v4-pro"), null);
+    // deepseek-v4-pro 在**在册全集**里，但默认不开放：客户端名判定要看 expose
+    assert.equal(canonicalOf("deepseek-v4-pro"), "deepseek-v4-pro");
+    assert.equal(isClientModelId("deepseek-v4-pro"), false, "未开放的模型客户端请求要 400");
     // glm 仍在**在册全集**里（渠道目录还在供它），但默认不开放：客户端名判定要看 expose
     assert.equal(canonicalOf("glm-5.3-flash"), "glm-5.3-flash");
     assert.equal(canonicalOf("GLM-5.3-Flash"), "glm-5.3-flash");
@@ -103,13 +105,14 @@ describe("2. 模型家族：canonical 归并 + 别名", () => {
     assert.equal(isPoolModel("deepseek-flash"), true);
   });
 
-  it("家族外的名字解析不出来（含同前缀的另一个型号）", () => {
-    assert.equal(canonicalOf("glm-5.3-flashx"), null, "x 后缀是另一个型号");
+  it("在册未开放与不在册的名字区分开：前者能归一，后者解析不出来", () => {
+    assert.equal(canonicalOf("glm-5.3-flashx"), "glm-5.3-flashx", "x 后缀是另一个在册型号");
+    assert.equal(isClientModelId("glm-5.3-flashx"), false, "在册但未开放 → 客户端请求仍要 400");
     assert.equal(canonicalOf("kimi-k2.6"), null);
     assert.equal(canonicalOf("longcat-2.5"), null, "longcat-2.5 已移出家族");
-    assert.equal(canonicalOf("deepseek-v4-pro"), null, "v4-pro 已移出家族");
+    assert.equal(canonicalOf("deepseek-v4-pro"), "deepseek-v4-pro");
     assert.equal(canonicalOf("deepseek-v4-flash-vision-exp"), null);
-    assert.equal(isPoolModel("glm-5.3-flashx"), false);
+    assert.equal(isPoolModel("glm-5.3-flashx"), true, "在册全集包含它就认得出");
   });
 });
 
@@ -148,7 +151,8 @@ describe("3. poolCandidates：跨渠道收集（按账号池剩余额度降序�
     assert.equal(isClientModelId("glm-5.3-flash"), false);
     // 不在册 / 没人供给的 → 空
     assert.deepEqual(poolCandidates("glm-5.3-flashx"), [], "x 后缀是另一个型号");
-    assert.deepEqual(poolCandidates("deepseek-v4-pro"), [], "v4-pro 已移出家族");
+    // deepseek-v4-pro 在册：注册表声明它由 qwenworkcn 供给，桩渠道在册 → 入候选
+    assert.deepEqual(poolCandidates("deepseek-v4-pro").map((c) => c.cid), ["qwenworkcn"]);
   });
 
   it("剩余额度高的渠道排在前面；无额度数据的排最后", () => {

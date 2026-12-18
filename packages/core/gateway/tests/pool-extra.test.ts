@@ -409,9 +409,33 @@ describe("model-registry：文件读取容错", () => {
     process.env["MODELMUX_REGISTRY_FILE"] = file;
     try {
       assert.equal(modelRegistryPath(), file);
-      // 覆盖落点生效：用户文件的规格覆盖随包条目；在册全集仍是随包表那三款
+      // 覆盖落点生效：用户文件的规格覆盖随包条目；在册全集仍是随包表全部在册型号
       assert.equal(registryModelOf("deepseek-v4.1-flash")?.contextWindow, 1000);
-      assert.deepEqual(registryModelIds(), ["deepseek-v4.1-flash", "glm-5.3-flash", "kimi-k3.1-pro"]);
+      assert.deepEqual(registryModelIds(), [
+        "deepseek-v4.1-flash",
+        "glm-5.3-flash",
+        "kimi-k3.1-pro",
+        "glm-5.4",
+        "minimax-m4",
+        "deepseek-v4-pro",
+        "glm-5.3",
+        "minimax-m3.1-flash",
+        "kimi-k3",
+        "hy4flash",
+        "mimo-v2.6-pro",
+        "minimax-m4-highspeed",
+        "qwen3.8-flash",
+        "qwen4-max",
+        "step-5",
+        "glm-5.2",
+        "glm-5.3-flashx",
+        "hy4flash-free",
+        "hy4std",
+        "kimi-k2.8-preview",
+        "minimax-m3",
+        "qwen3.8-max",
+        "space-bunny",
+      ]);
     } finally {
       if (saved === undefined) delete process.env["MODELMUX_REGISTRY_FILE"];
       else process.env["MODELMUX_REGISTRY_FILE"] = saved;

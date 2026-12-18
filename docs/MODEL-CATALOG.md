@@ -22,6 +22,10 @@ packages/core/gateway/models.json  # 随包**在册全集**（bundle 后复制�
 
 `MODELMUX_REGISTRY_FILE` 可整体改指向另一个文件（多实例 / 测试隔离）。
 
+**在册口径**：随包全集收录渠道目录里**至少两个渠道共同暴露**的型号（`auto` 这类路由档位名除外），
+单渠道独有型号不进在册。`contextWindow` 取各渠道声明的最小值、`maxOutput` 取最小正值（都未声明时
+回落 65536），`inputModalities` 只要任一渠道声明支持图片就含 `image`；`owner` 填厂商。
+
 ## 3. 文档结构
 
 ```json

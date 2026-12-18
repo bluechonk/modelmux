@@ -69,8 +69,32 @@ describe("统一模型注册表", () => {
     assert.equal(source, "file");
     assert.equal(registry.models["deepseek-v4.1-flash"]?.contextWindow, 1_000_000);
     assert.equal(registry.models["deepseek-v4.1-flash"]?.maxOutput, 100_000);
-    // 用户文件只覆盖了一个型号：在册全集仍是随包表那三款，开放范围默认只有 deepseek
-    assert.deepEqual(registryModelIds(), ["deepseek-v4.1-flash", "glm-5.3-flash", "kimi-k3.1-pro"]);
+    // 用户文件只覆盖了一个型号：在册全集仍是随包表全部在册型号，开放范围默认只有 deepseek
+    assert.deepEqual(registryModelIds(), [
+      "deepseek-v4.1-flash",
+      "glm-5.3-flash",
+      "kimi-k3.1-pro",
+      "glm-5.4",
+      "minimax-m4",
+      "deepseek-v4-pro",
+      "glm-5.3",
+      "minimax-m3.1-flash",
+      "kimi-k3",
+      "hy4flash",
+      "mimo-v2.6-pro",
+      "minimax-m4-highspeed",
+      "qwen3.8-flash",
+      "qwen4-max",
+      "step-5",
+      "glm-5.2",
+      "glm-5.3-flashx",
+      "hy4flash-free",
+      "hy4std",
+      "kimi-k2.8-preview",
+      "minimax-m3",
+      "qwen3.8-max",
+      "space-bunny",
+    ]);
     assert.deepEqual(poolModelIds(), ["deepseek-v4.1-flash"]);
   });
 

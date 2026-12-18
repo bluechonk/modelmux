@@ -113,9 +113,8 @@ describe("仓库级模型池", () => {
     assert.equal(gw.isClientModelId("glm-5.3-flash"), false, "未开放的模型客户端请求要 400");
   });
 
-  it("家族模型的候选来自渠道目录：deepseek-v4.1-flash 多渠道供给，移出家族的型号候选为空", () => {
-    // 候选 = 渠道目录现算 ∪ 注册表兜底。deepseek-v4.1-flash 是家族里唯一的模型；
-    // 移出家族后池层候选恒为空（canonicalOf 不再命中）。
+  it("在册模型的候选来自渠道目录：deepseek-v4.1-flash 多渠道供给，不在册的型号候选为空", () => {
+    // 候选 = 渠道目录现算 ∪ 注册表兜底；不在在册全集的名字池层候选恒为空。
     const mustHave: Array<[model: string, cid: string]> = [
       ["deepseek-v4.1-flash", "traecn"],
       ["deepseek-v4.1-flash", "catpaw"],
@@ -126,19 +125,24 @@ describe("仓库级模型池", () => {
         `${cid} 的目录声明供 ${model}，应出现在候选里`,
       );
     }
+    // 在册（未开放）的多渠道共享型号：候选照常按目录 / 注册表收集，是否对外由 expose 决定
+    assert.ok(gw.poolCandidates("qwen3.8-flash").length > 0, "qwen3.8-flash 在册且有候选");
+    assert.ok(gw.poolCandidates("glm-5.3-flashx").length > 0, "flashx 是另一个在册型号");
+    assert.equal(gw.isClientModelId("qwen3.8-flash"), false, "在册未开放 → 客户端请求仍要 400");
     // 不在在册全集：候选恒为空
-    assert.deepEqual(gw.poolCandidates("qwen3.8-flash"), [], "qwen3.8-flash 已移出对外家族");
-    assert.deepEqual(gw.poolCandidates("glm-5.3-flashx"), [], "flashx 是另一个型号");
+    assert.deepEqual(gw.poolCandidates("longcat-2.5"), [], "单渠道独有、未进在册");
   });
 
   it("候选来自渠道目录 ∪ 注册表兜底（不再以注册表为唯一口径）", () => {
     // 不在在册全集的型号一律不进候选（在册全集是硬边界）
-    for (const model of ["longcat-2.5", "deepseek-v4-pro", "glm-5.3-flashx"]) {
-      assert.deepEqual(gw.poolCandidates(model), [], `${model} 不在家族表内，候选应为空`);
+    for (const model of ["longcat-2.5", "kimi-k2.6", "deepseek-v4-flash"]) {
+      assert.deepEqual(gw.poolCandidates(model), [], `${model} 不在在册全集内，候选应为空`);
     }
-    // 千问办公只卖「标准」档：其余两档与具体型号名都不进家族表
+    // 千问办公只卖「标准」档：其余两档都不进在册全集
     assert.deepEqual(gw.poolCandidates("qwork-pro"), [], "高级档未放行");
-    assert.deepEqual(gw.poolCandidates("qwen3.8-max"), [], "最强档未放行");
+    // 在册未开放的多渠道共享型号：候选可收集，但客户端名判定仍看 expose
+    assert.ok(gw.poolCandidates("qwen3.8-max").length > 0, "qwen3.8-max 在册且有候选");
+    assert.equal(gw.isClientModelId("qwen3.8-max"), false, "在册未开放 → 客户端请求仍要 400");
   });
 
   it("池 id 与候选渠道的一致性（家族内 / 有货 / 候选都是已注册渠道）", () => {

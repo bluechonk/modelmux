@@ -97,6 +97,297 @@
           "contextWindow": 1000000
         }
       }
+    },
+    "glm-5.4": {
+      "owner": "z-ai",
+      "contextWindow": 800000,
+      "maxOutput": 32768,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "catpaw": "glm-5.4",
+        "codebuddycn": "glm-5.4",
+        "qwenworkcn": "glm-5.4",
+        "raccoon": "sn-glm-5-4",
+        "traecn": "glm-5.4",
+        "workbuddy": "glm-5.4"
+      }
+    },
+    "minimax-m4": {
+      "owner": "minimax",
+      "contextWindow": 500000,
+      "maxOutput": 128000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "catpaw": "MiniMax-M4",
+        "codebuddycn": "minimax-m4",
+        "qwenworkcn": "minimax-m4",
+        "raccoon": "sn-minimax-m4",
+        "traecn": "minimax-m4",
+        "workbuddy": "minimax-m4"
+      }
+    },
+    "deepseek-v4-pro": {
+      "owner": "deepseek",
+      "contextWindow": 800000,
+      "maxOutput": 128000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "catpaw": "deepseek-v4-pro",
+        "codebuddycn": "deepseek-v4-pro",
+        "qwenworkcn": "deepseek-v4-pro",
+        "traecn": "DeepSeek-V4-Pro-Official",
+        "workbuddy": "deepseek-v4-pro"
+      }
+    },
+    "glm-5.3": {
+      "owner": "z-ai",
+      "contextWindow": 800000,
+      "maxOutput": 64000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "catpaw": "glm-5.3",
+        "codebuddycn": "glm-5.3",
+        "qwenworkcn": "glm-5.3",
+        "traecn": "glm-5.3",
+        "workbuddy": "glm-5.3"
+      }
+    },
+    "minimax-m3.1-flash": {
+      "owner": "minimax",
+      "contextWindow": 800000,
+      "maxOutput": 128000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "catpaw": "MiniMax-M3.1-Flash",
+        "codebuddycn": "minimax-m3.1-flash",
+        "qwenworkcn": "minimax-m3.1-flash",
+        "traecn": "minimax-m3.1-flash",
+        "workbuddy": "minimax-m3.1-flash"
+      }
+    },
+    "kimi-k3": {
+      "owner": "moonshot",
+      "aliases": [
+        "kimi-k3-1"
+      ],
+      "contextWindow": 800000,
+      "maxOutput": 32000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "catpaw": "kimi-k3",
+        "codebuddycn": "kimi-k3-1",
+        "traecn": "kimi-k3",
+        "workbuddy": "kimi-k3-1"
+      }
+    },
+    "hy4flash": {
+      "owner": "tencent",
+      "aliases": [
+        "Hy4-Flash"
+      ],
+      "contextWindow": 960000,
+      "maxOutput": 64000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "codebuddycn": "hy4flash",
+        "loomy": "Hy4-Flash",
+        "workbuddy": "hy4flash"
+      }
+    },
+    "mimo-v2.6-pro": {
+      "owner": "xiaomi",
+      "contextWindow": 981504,
+      "maxOutput": 128000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "codebuddycn": "mimo-v2.6-pro",
+        "traecn": "mimo-v2.6-pro",
+        "workbuddy": "mimo-v2.6-pro"
+      }
+    },
+    "minimax-m4-highspeed": {
+      "owner": "minimax",
+      "contextWindow": 1000000,
+      "maxOutput": 128000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "codebuddycn": "minimax-m4-highspeed",
+        "traecn": "minimax-m4-highspeed",
+        "workbuddy": "minimax-m4-highspeed"
+      }
+    },
+    "qwen3.8-flash": {
+      "owner": "alibaba",
+      "contextWindow": 1000000,
+      "maxOutput": 131072,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "loomy": "qwen3.8-flash",
+        "qwenworkcn": "qwen3.8-flash",
+        "traecn": "qwen3.8-flash"
+      }
+    },
+    "qwen4-max": {
+      "owner": "alibaba",
+      "contextWindow": 1000000,
+      "maxOutput": 100000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "qwenworkcn": "qwen4-max",
+        "raccoon": "sn-qwen4-max",
+        "traecn": "qwen4-max"
+      }
+    },
+    "step-5": {
+      "owner": "stepfun",
+      "contextWindow": 1000000,
+      "maxOutput": 64000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "codebuddycn": "step-5",
+        "qwenworkcn": "step-5",
+        "workbuddy": "step-5"
+      }
+    },
+    "glm-5.2": {
+      "owner": "z-ai",
+      "contextWindow": 1000000,
+      "maxOutput": 64000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "codebuddycn": "glm-5.2",
+        "workbuddy": "glm-5.2"
+      }
+    },
+    "glm-5.3-flashx": {
+      "owner": "z-ai",
+      "contextWindow": 800000,
+      "maxOutput": 131072,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "catpaw": "glm-5.3-flashx",
+        "traecn": "glm-5.3-flashx"
+      }
+    },
+    "hy4flash-free": {
+      "owner": "tencent",
+      "contextWindow": 960000,
+      "maxOutput": 64000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "codebuddycn": "hy4flash-free",
+        "workbuddy": "hy4flash-free"
+      }
+    },
+    "hy4std": {
+      "owner": "tencent",
+      "contextWindow": 960000,
+      "maxOutput": 64000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "codebuddycn": "hy4std",
+        "workbuddy": "hy4std"
+      }
+    },
+    "kimi-k2.8-preview": {
+      "owner": "moonshot",
+      "contextWindow": 1000000,
+      "maxOutput": 64000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "codebuddycn": "kimi-k2.8-preview",
+        "workbuddy": "kimi-k2.8-preview"
+      }
+    },
+    "minimax-m3": {
+      "owner": "minimax",
+      "contextWindow": 800000,
+      "maxOutput": 65536,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "catpaw": "MiniMax-M3",
+        "traecn": "minimax-m3"
+      }
+    },
+    "qwen3.8-max": {
+      "owner": "alibaba",
+      "contextWindow": 1000000,
+      "maxOutput": 65536,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "qwenworkcn": "qwen3.8-max-preview",
+        "traecn": "qwen3.8-max"
+      }
+    },
+    "space-bunny": {
+      "owner": "space-bunny",
+      "contextWindow": 1000000,
+      "maxOutput": 128000,
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "channels": {
+        "codebuddycn": "space-bunny",
+        "workbuddy": "space-bunny"
+      }
     }
   }
 }
