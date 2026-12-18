@@ -462,6 +462,7 @@ class ServiceState {
           exposed: poolModelIds().includes(model),
           available: poolCandidates(model).length > 0,
           channels: Object.keys(row.channels),
+          inputModalities: row.inputModalities,
           contextWindow: row.contextWindow,
           maxOutput: row.maxOutput,
         };

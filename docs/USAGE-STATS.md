@@ -80,9 +80,9 @@ Web 控制台**仪表盘**里那层「区间用量」的口径与设计依据。
 | `queued` | 该（渠道 × 模型）进过上游排队的请求条数（来自访问日志的 `queued` 字段，见 [LOGGING.md](./LOGGING.md) §3.1） |
 | `avgTps` | **成功请求**的平均生成速率；一条都算不出时为 `null` |
 
-它们是**窗口内的历史计数**，不代表此刻的可用性：控制台的模型清单只取 `avgTps` 渲染
-「平均 TPS」，**不给模型挂任何状态标签**（一条失败请求就把模型标成「异常」是谎报，
-见 [WEB-CONSOLE.md](./WEB-CONSOLE.md) 的模型清单表）；`ok` / `fail` / `queued` 供请求
+它们是**窗口内的历史计数**，不代表此刻的可用性：控制台的设置 → 模型详情只取 `avgTps` 渲染
+「平均速度」，**不给模型挂任何状态标签**（一条失败请求就把模型标成「异常」是谎报，
+见 [WEB-CONSOLE.md](./WEB-CONSOLE.md) 的模型规格与 TPS 表）；`ok` / `fail` / `queued` 供请求
 日志页与后续分析消费。`avgTps` 的窗口由调用方决定（模型列表用 `range=7d`）。
 
 > 服务端的 `tokensPerSecOf` 唯一实现在 `runtime/log-store.ts`（读路径重算「慢」与 `avgTps` 聚合

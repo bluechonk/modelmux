@@ -87,6 +87,7 @@ export interface UiSnapshot {
     exposed: boolean;
     available: boolean;
     channels: string[];
+    inputModalities?: string[];
     contextWindow: number;
     maxOutput: number;
   }>;

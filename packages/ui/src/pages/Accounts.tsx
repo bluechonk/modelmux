@@ -14,10 +14,8 @@ import {
 } from "../components/AccountCard";
 import type { QuotaPeriod } from "../lib/account-status";
 import { LoginModal } from "../components/LoginModal";
-import { buildModelRows, ModelRows } from "../components/ModelListCard";
 import { PageHeader } from "../components/PageHeader";
 import { useRefreshInterval } from "../lib/refresh-interval";
-import { Select } from "../components/Select";
 import { useToast } from "../components/Toast";
 import { columnCount, distributeByColumns } from "../lib/card-columns";
 import { errorText } from "../lib/log-format";
@@ -201,25 +199,6 @@ export function Accounts(): ReactElement {
     onSettled: () => setBusyKey(null),
   });
   /**
-   * 模型级渠道偏好。
-   *
-   * 存的是用户意图（`<root>/model-prefs.json`），不是运行时状态 —— 改完立刻让
-   * 账号池与额度一起失效：卡片上的排序与「优先走哪家」会在下一轮反映新偏好。
-   */
-  const setPref = useMutation({
-    mutationFn: async ({ model, cid }: { model: string; cid: string }) =>
-      await api.commands.setModelChannel(model, cid),
-    onSuccess: () => {
-      // 必须一并失效**快照**：账号池/额度各自有独立的轮询，而快照只在登录弹窗
-      // 打开时才轮询（`enabled: loginChannel !== null`）—— 不失效的话用户选完
-      // 下拉，按钮还停在旧值（实测：后端已写入 traecn，界面仍显示 raccoon）。
-      void qc.invalidateQueries({ queryKey: ["state"] });
-      void qc.invalidateQueries({ queryKey: ["accounts"] });
-      void qc.invalidateQueries({ queryKey: ["billing"] });
-    },
-    onError: (err) => toast.error(errorText(err)),
-  });
-  /**
    * 两步登录的输入（如 loomy 的短信验证码）。
    *
    * 后端把待回答的请求放在 `state.login_input` 里，弹窗只渲染一张输入卡；
@@ -310,13 +289,6 @@ export function Accounts(): ReactElement {
 
   const loginChannels = logins.data ?? [];
   const snapshot = state.data;
-  /** 模型级渠道偏好（下拉的选项与选中项都来自快照，轮询归布局层所有）。 */
-  const modelPrefs = snapshot?.model_prefs ?? [];
-  // 对外模型清单：state 快照的 meta + 7 日 usage 的 TPS（buildModelRows 组装）
-  const modelRows = useMemo(
-    () => buildModelRows(snapshot?.models, usageQuery.data?.models),
-    [snapshot, usageQuery.data],
-  );
 
   /**
    * 卡片列数（容器实测宽 → `columnCount`）；`ResizeObserver` 跟随窗口/侧栏变化。
@@ -386,67 +358,6 @@ export function Accounts(): ReactElement {
               </span>
             ))}
           </div>
-
-          {/*
-            模型级渠道偏好：只渲染**多渠道供给**的模型（覆盖范围由服务端按注册表供给家数
-            派生；收窄到唯一渠道的模型没有偏好语义，UI 不显示、选路默认走它）。
-            被偏好的渠道是**锁定**：只要它可用（未冷却、凭据有效、渠道未关闭），请求只走它；
-            整家不可用时才顺延到其余候选（口径见 docs/POOL-ARCHITECTURE.md §2.4）。
-
-            段落**恒渲染**：模型清单由服务端从家族表派生（不再依赖 `/v1/models`
-            的轮询结果），刚起进程 / 上游抖动时也不会整段消失，用户始终有处设置。
-          */}
-          {/* 渠道偏好 + 对外模型清单**合并一卡**：偏好管「走哪家」，清单管「对外有什么」。
-              内部 lg 起左右两列（等宽），窄屏上下堆叠 —— 外壳一张卡，视觉上是一个整体。 */}
-          <section className="panel p-3 min-w-0">
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div className="min-w-0">
-                <h2 className="mb-2 text-xs font-medium text-ink-soft">渠道偏好</h2>
-                <p className="mb-2 text-xs text-ink-faint">
-                  选定后只走该渠道；它整体不可用（冷却 / 凭据失效 / 渠道关闭）才顺延。
-                </p>
-                <div className="flex flex-col gap-2">
-                  {modelPrefs.map((pref) => (
-                    // 一行一个模型，行高与右栏「模型清单」对齐（右栏每行是「模型名 + 规格」两行，
-                    // 实测 42px）。不补齐高度时左栏每行只有 26px，第二个模型的模型名会比右侧
-                    // 高出 17px —— 并排读时两栏的模型名对不上。
-                    // 模型名包一层 h-6 居中容器：右栏的「模型名 + TPS」行同样是 24px 高、
-                    // 16px 字居中，基线因此下移 4px。用同一结构对齐，而不是给 span 加 padding
-                    // 硬凑 —— 字号或行高变了 padding 就失效。
-                    <div key={pref.model} className="flex min-h-[42px] items-start gap-3">
-                      <span className="flex h-6 min-w-0 flex-1 items-center truncate font-mono text-xs text-ink">{pref.model}</span>
-                      {/* 下拉定宽靠右（fixedWidth 按最长渠道名量宽）：切换选项时按钮不位移，
-                          名称截断让位；nowrap 防文字折行把高度顶高。
-                          self-center 让它留在行内垂直居中 —— 模型名贴顶是为了与右栏对齐，
-                          下拉跟上去会顶到行首、与名称基线错开。 */}
-                      <div className="flex-none self-center [&_button]:whitespace-nowrap">
-                        <Select
-                          value={pref.preferred ?? ""}
-                          onChange={(cid) => setPref.mutate({ model: pref.model, cid })}
-                          label={`模型 ${pref.model} 优先渠道`}
-                          fixedWidth
-                          options={[
-                            { value: "", label: "自动" },
-                            ...pref.channels.map((cid) => ({ value: cid, label: cid })),
-                          ]}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                {modelPrefs.every((pref) => pref.channels.length === 0) && (
-                  <p className="mt-2 text-xs text-ink-faint">
-                    池里暂无可路由的模型：先添加账号，或检查渠道是否已登录。
-                  </p>
-                )}
-              </div>
-              <div className="min-w-0 lg:border-l lg:border-line lg:pl-4">
-                <h2 className="mb-2 text-xs font-medium text-ink-soft">模型清单</h2>
-                <ModelRows rows={modelRows} />
-              </div>
-            </div>
-          </section>
-
 
           {/*
             渠道卡按**列**分发（瀑布流，逐列轮流塞卡），不用 CSS Grid 的自动多列。

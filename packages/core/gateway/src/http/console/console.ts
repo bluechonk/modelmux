@@ -155,6 +155,8 @@ export interface UiSnapshot {
     available: boolean;
     /** 注册表声明的供给渠道（cid），与运行态是否登录无关。 */
     channels: string[];
+    /** 注册表声明的输入模态（`text` / `image`），模型详情展示用。 */
+    inputModalities: string[];
     contextWindow: number;
     maxOutput: number;
   }>;

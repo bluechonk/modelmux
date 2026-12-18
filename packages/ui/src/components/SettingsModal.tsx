@@ -29,6 +29,7 @@ import { useRefreshInterval, type RefreshPage } from "../lib/refresh-interval";
 import { REPO_URL } from "../lib/site";
 import { useThemeMode } from "../lib/use-theme-mode";
 import type { ThemeMode } from "../lib/theme";
+import { SettingsModels } from "./SettingsModels";
 import { useToast } from "./Toast";
 
 /** 桌面壳判定：preload 桥只在壳的渲染层存在（浏览器里没有）。 */
@@ -201,29 +202,6 @@ export function SettingsModal({ open, onOpenChange }: { open: boolean; onOpenCha
     }
   };
 
-  /**
-   * 对外模型开关：只改注册表 `expose`，改完立即生效（网关每请求重读注册表）。
-   *
-   * 关闭会把该模型从 `/v1/models` 摘掉、客户端再请求回 400；关掉最后一个会被后端拒绝
-   * （模型面不能为空），所以这里如实把后端的错误弹出来。
-   */
-  const toggleModel = async (model: string, exposed: boolean): Promise<void> => {
-    try {
-      const res = await api.commands.setModelExposed(model, exposed);
-      if (!res.ok) {
-        toast.error(res.error ?? "模型开关保存失败");
-        return;
-      }
-      // 模型面影响：设置页自身、账号池「模型清单」、偏好下拉、仪表盘用量分组
-      void qc.invalidateQueries({ queryKey: ["state"] });
-      void qc.invalidateQueries({ queryKey: ["accounts"] });
-      void qc.invalidateQueries({ queryKey: ["billing"] });
-      void qc.invalidateQueries({ queryKey: ["usage"] });
-    } catch (err) {
-      toast.error(`模型开关保存失败：${errorText(err)}`);
-    }
-  };
-
   const checkUpdate = async (): Promise<void> => {
     if (checking) return;
     setChecking(true);
@@ -259,10 +237,13 @@ export function SettingsModal({ open, onOpenChange }: { open: boolean; onOpenCha
         <DialogContent
           // 关闭钮是自绘的（头部那枚），不用组件内置角标，避免两枚重叠
           showCloseButton={false}
-          // 尺寸**恒定**：高度取视口比例（80vh，上限 42rem），宽度取 48rem（上限 96vw）。
-          // 高度随内容伸缩时，切左侧标签会让弹窗上下跳、把背后页面内容顶得移位；
-          // 内容多的分区（渠道）由面板自身 `overflow-y-auto` 滚动，不撑高弹窗。
-          className="fixed left-1/2 top-1/2 z-50 flex h-[min(80vh,42rem)] w-[min(96vw,48rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-raised shadow-[0_24px_64px_-28px_rgba(0,0,0,0.9)]"
+          // 高度随内容伸缩会让切换标签时弹窗上下跳：各分区高度取视口比例上限，内部滚动。
+          // 模型页是左侧列表 + 右侧详情的两栏，需要比其余分区更宽（约 64rem）与略高。
+          className={`fixed left-1/2 top-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-raised shadow-[0_24px_64px_-28px_rgba(0,0,0,0.9)] ${
+            section === "models"
+              ? "h-[min(86vh,46rem)] w-[min(96vw,64rem)]"
+              : "h-[min(80vh,42rem)] w-[min(96vw,48rem)]"
+          }`}
           aria-describedby={undefined}
         >
           <div className="flex flex-none items-center gap-3 px-5 pb-3 pt-4">
@@ -313,7 +294,9 @@ export function SettingsModal({ open, onOpenChange }: { open: boolean; onOpenCha
               role="tabpanel"
               id="settings-panel"
               aria-labelledby={`settings-tab-${section}`}
-              className="no-scrollbar min-w-0 flex-1 overflow-y-auto pt-1"
+              className={`no-scrollbar min-w-0 flex-1 pt-1 ${
+                section === "models" ? "overflow-hidden" : "overflow-y-auto"
+              }`}
             >
               {section === "general" && (
                 <div>
@@ -361,40 +344,7 @@ export function SettingsModal({ open, onOpenChange }: { open: boolean; onOpenCha
               )}
 
               {section === "models" && (
-                <div>
-                  <div className="mb-3 mt-4 text-xs font-medium text-ink-faint">对外模型</div>
-                  <p className="mb-3 text-xs text-ink-faint">
-                    打开后客户端可用该模型名请求；关闭则不列入 <span className="font-mono">/v1/models</span>、请求回 400。
-                    开关写入本地注册表，立即生效，不用重启网关。
-                  </p>
-                  {(state.data?.registry_error ?? null) !== null && (
-                    <p className="mb-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
-                      注册表读取失败，当前用随包默认表：{state.data?.registry_error}
-                    </p>
-                  )}
-                  <div className="divide-y divide-line">
-                    {(state.data?.model_registry ?? []).map((m) => (
-                      <ModalRow
-                        key={m.model}
-                        icon={Tag}
-                        title={m.model}
-                        description={
-                          `${m.channels.length} 家渠道可供给` +
-                          (m.available ? ` · 上下文 ${Math.round(m.contextWindow / 1000)}K` : " · 当前都不可用（未登录 / 关闭）")
-                        }
-                      >
-                        <Switch
-                          checked={m.exposed}
-                          onChange={() => void toggleModel(m.model, !m.exposed)}
-                          label={`模型 ${m.model}，${m.exposed ? "已开放" : "未开放"}`}
-                        />
-                      </ModalRow>
-                    ))}
-                    {(state.data?.model_registry ?? []).length === 0 && (
-                      <p className="py-3 text-xs text-ink-faint">（注册表里没有模型）</p>
-                    )}
-                  </div>
-                </div>
+                <SettingsModels snapshot={state.data} />
               )}
 
               {section === "look" && (
