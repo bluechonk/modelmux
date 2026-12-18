@@ -69,8 +69,8 @@ if (!existsSync(registryPath)) {
   }
 }
 
-// ── 其余运行时构建产物：esbuild bundle 与 Web 控制台静态资源 ────────────────────
-for (const artifact of ["dist/cli.bundle.js", "dist/ui"]) {
+// ── 其余运行时构建产物：esbuild bundle、随包渠道快照目录与 Web 控制台静态资源 ──────────
+for (const artifact of ["dist/cli.bundle.js", "dist/models", "dist/ui"]) {
   check(
     existsSync(join(cliRoot, artifact)),
     `${rel(artifact)} 不存在 —— 先跑 npm run build（缺失的产物不会随包发布）`,

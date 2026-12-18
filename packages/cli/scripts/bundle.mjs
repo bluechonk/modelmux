@@ -11,7 +11,7 @@
  * 共享层按 `import.meta.url` 推导找到它。详见 docs/CONTRACT-TS.md §5.4。
  */
 
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -20,6 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url)); // packages/cli/scripts
 const cliRoot = resolve(here, "..");                  // packages/cli
 const repoRoot = resolve(cliRoot, "../..");            // 仓库根
 const gatewayRoot = join(repoRoot, "packages", "core", "gateway");
+const channelsRoot = join(repoRoot, "packages", "core", "channels");
 
 await build({
   entryPoints: [join(cliRoot, "src/cli.ts")],
@@ -51,4 +52,34 @@ function copyRegistry() {
 }
 
 copyRegistry();
+
+/**
+ * 把各渠道包根的随包快照复制到 `dist/models/<cid>.json`。
+ *
+ * 只复制 `models` 非空的快照：bundle 里渠道包根不存在，缺了它 `bundledSnapshotPath()` 会落空。
+ */
+function copySnapshots() {
+  const outDir = join(cliRoot, "dist", "models");
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  let copied = 0;
+  for (const entry of readdirSync(channelsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const src = join(channelsRoot, entry.name, "models.json");
+    if (!existsSync(src)) continue;
+    let models;
+    try {
+      models = JSON.parse(readFileSync(src, "utf8"))?.models;
+    } catch {
+      console.warn(`[bundle] 跳过快照（不是合法 JSON）：${relative(repoRoot, src)}`);
+      continue;
+    }
+    if (!Array.isArray(models) || models.length === 0) continue;
+    copyFileSync(src, join(outDir, `${entry.name}.json`));
+    copied += 1;
+  }
+  console.log(`[bundle] 随包快照已复制：${copied} 个 → dist/models/`);
+}
+
+copySnapshots();
 console.log("[bundle] dist/cli.bundle.js built");
