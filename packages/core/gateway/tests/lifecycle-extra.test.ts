@@ -1,8 +1,8 @@
 /**
  * 生命周期补充：陈旧构建的目录扫描分支、进程工具回落、`mx web` 单端口地址。
  *
- * 全程在 mkdtemp 的临时根下造目录；`web` / `start` 用假健康服务让守护逻辑走
- * 「已在运行」的幂等分支，不 spawn 真实网关。
+ * 全程在 mkdtemp 的临时根下造目录；`web` / `start` / `stop` 用假健康服务让守护逻辑走
+ * 「已在运行」的分支，不 spawn 真实网关。
  */
 
 import assert from "node:assert/strict";
@@ -248,6 +248,16 @@ describe("mx web / start / stop 路由", () => {
     assert.ok(r.out.includes("网关未在运行"), r.out);
     // 网关确实没在跑 = 显式停止已达成；不置标记的话外层守护下一轮探测失败就会把它拉起来
     assert.equal(watchdogPaused(), true, "无 PID 且端口不可达时也要置标记");
+  });
+
+  it("stop：--addr 透传给守护层，端口终验落在指定地址", async () => {
+    clearChannels();
+    // 单渠道的 defaultAddr 是不可达端口（127.0.0.1:1）：不透传时探的是它 → 报「未在运行」。
+    // 假健康服务在 port 上活着，透传正确才会走到「有网关在跑但没有 PID 文件」这条分支。
+    setChannel(makeChannel("alpha"));
+    const r = await runMain(["stop", "--addr", `127.0.0.1:${port}`]);
+    assert.equal(r.code, 1, r.err);
+    assert.ok(r.out.includes("网关在运行但没有 PID 文件"), r.out);
   });
 
   it("restart：停掉默认地址的实例后，在指定地址探到已在跑 → 返回 0", async () => {
