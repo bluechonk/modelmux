@@ -540,8 +540,8 @@ mx web                     # 确保网关在跑 -> 打印 http://127.0.0.1:4412/
 - `--realm`：登录域（多数渠道忽略或仅兼容）；`--wechat`：扫码登录入口 ——
   参数仍存在，但**目前没有渠道实现** `loginWechat`，传入会报不支持。
 - `--addr`：网关监听地址（默认 `127.0.0.1:4412`）；`--ui-port` 是**控制台端口**，
-  不是监听地址。`mx web` 不读 `--addr`，只认 `--host` / `--port` ——
-  改了网关端口后，`mx status` 要带 `--addr`，`mx web` 要带 `--port`。
+不是监听地址。`mx web` 不读 `--addr`，只认 `--host` / `--port` ——
+改了网关端口后，`mx status` / `mx stop` 要带 `--addr`，`mx web` 要带 `--port`。
 - `mx log` 默认是 system 日志；查请求必须加 `--kind access`。
 - 不要在网关有活跃流时随手 `mx restart`，会切断客户端请求。
 - 管理命令不需要远程服务器或管理员权限（端口被系统占用除外）；`bill` / `login`

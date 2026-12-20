@@ -353,6 +353,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
 
     case "stop":
       return daemon.stop({
+        // `--addr` 是通用项（见 docs/CONTRACT-TS.md §9）：停止后的端口终验要落在用户指定的
+        // 地址上。漏传时它探的是默认端口 —— 自定义端口下会「已停干净却报未能停止」。
+        addr,
         quiet: boolOpt(o, "quiet"),
       });
 
