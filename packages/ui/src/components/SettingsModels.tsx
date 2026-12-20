@@ -40,12 +40,17 @@ function ModalityIcons({ modalities }: { modalities: readonly string[] }): React
   );
 }
 
-/** 详情里的一张规格卡（上下文 / 最大输出 / 平均速度）。 */
+/**
+ * 详情里的一张规格卡（上下文 / 最大输出 / 平均速度）。
+ *
+ * 弹窗宽度对所有分区恒定（48rem），模型页的两栏因此按这个宽度排布：卡片收小一档，
+ * 三格并排仍能容纳「12.8 万」这类最长取值。
+ */
 function StatTile({ label, value }: { label: string; value: string }): ReactElement {
   return (
-    <div className="min-w-0 flex-1 rounded-[9px] border border-line bg-canvas/25 px-3 pb-2.5 pt-2">
-      <div className="truncate text-[10.5px] text-ink-faint">{label}</div>
-      <div className="mt-0.5 truncate font-mono text-base font-semibold tabular-nums text-ink">{value}</div>
+    <div className="min-w-0 flex-1 rounded-lg border border-line bg-canvas/25 px-2.5 pb-1.5 pt-1.5">
+      <div className="truncate text-[10px] text-ink-faint">{label}</div>
+      <div className="mt-0.5 truncate font-mono text-[13px] font-semibold tabular-nums text-ink">{value}</div>
     </div>
   );
 }
@@ -211,23 +216,23 @@ export function SettingsModels({ snapshot }: { snapshot: UiSnapshot | undefined 
   const detailBody = selectedRow ? (
     <>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        <span className="font-mono text-[17px] font-semibold leading-tight text-ink">{selectedRow.model}</span>
+        <span className="font-mono text-[15px] font-semibold leading-tight text-ink">{selectedRow.model}</span>
         <ModalityIcons modalities={selectedRow.inputModalities ?? ["text"]} />
         {selectedRow.exposed ? (
           <span className="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-free/10 px-2 py-1 text-[11px] text-free">
             <span className="h-1.5 w-1.5 rounded-full bg-free" aria-hidden="true" />
-            已开放 · 客户端可请求
+            已开放 · 可请求
           </span>
         ) : (
           <span className="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-overlay/60 px-2 py-1 text-[11px] text-ink-faint">
             <span className="h-1.5 w-1.5 rounded-full bg-ink-faint" aria-hidden="true" />
-            未开放 · 请求返回 400
+            未开放 · 请求回 400
           </span>
         )}
       </div>
-      <div className="mt-1 text-[11px] text-ink-faint">模型清单 · 对外规格与近期速度</div>
+      <div className="mt-0.5 text-[11px] text-ink-faint">对外规格与近期速度</div>
 
-      <div className="mt-3 flex gap-2">
+      <div className="mt-2.5 flex gap-1.5">
         <StatTile label="上下文" value={formatTokens(selectedRow.contextWindow)} />
         <StatTile label="最大输出" value={formatTokens(selectedRow.maxOutput)} />
         <StatTile
@@ -236,7 +241,7 @@ export function SettingsModels({ snapshot }: { snapshot: UiSnapshot | undefined 
         />
       </div>
 
-      <div className="my-4 h-px bg-line" aria-hidden="true" />
+      <div className="my-3 h-px bg-line" aria-hidden="true" />
 
       {!selectedRow.exposed && (
         <>
@@ -271,7 +276,7 @@ export function SettingsModels({ snapshot }: { snapshot: UiSnapshot | undefined 
             </span>
           </div>
           <p className="mt-1 text-[11px] leading-normal text-ink-faint">
-            自动 = 按剩余额度选路；点选渠道即锁定，该家不可用（冷却 / 凭据失效 / 渠道关闭）才顺延。
+            自动 = 按剩余额度选路；点选即锁定该家，不可用时才顺延。
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <button
@@ -314,11 +319,11 @@ export function SettingsModels({ snapshot }: { snapshot: UiSnapshot | undefined 
           </div>
           <p className="mt-2 text-[11px] leading-normal text-ink-faint">
             {selectedPref.preferred === null ? (
-              <>当前自动：按剩余额度从 {selectedPref.channels.length} 家中选路。</>
+              <>当前自动：按剩余额度从 {selectedPref.channels.length} 家里选路。</>
             ) : (
               <>
-                当前锁定 <b className="font-medium text-ink-soft">{selectedPref.preferred}</b>：它冷却 / 凭据失效 /
-                渠道关闭时，才顺延其余 {selectedPref.channels.length - 1} 家。
+                当前锁定 <b className="font-medium text-ink-soft">{selectedPref.preferred}</b>，
+                它整体不可用时顺延其余 {selectedPref.channels.length - 1} 家。
               </>
             )}
           </p>
@@ -355,8 +360,7 @@ export function SettingsModels({ snapshot }: { snapshot: UiSnapshot | undefined 
       )}
 
       <div className="mt-auto border-t border-line pt-2 text-[10.5px] leading-normal text-ink-faint">
-        对外开关在左侧每一行的尾部，写注册表 expose，立即生效。关闭后从 <span className="font-mono">/v1/models</span>{" "}
-        移除，客户端请求返回 400。
+        开关在左侧行尾，写注册表 expose，立即生效；关闭后从 <span className="font-mono">/v1/models</span> 移除、请求回 400。
       </div>
     </>
   ) : null;
@@ -365,12 +369,12 @@ export function SettingsModels({ snapshot }: { snapshot: UiSnapshot | undefined 
     <div className="flex h-full min-h-0 flex-col">
       <div className="mb-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="min-w-0">
-          <h2 className="text-[17px] font-semibold leading-snug text-ink">模型</h2>
-          <p className="mt-0.5 text-xs leading-normal text-ink-faint">
-            从在册全集里挑要开放的模型；每个已开放的模型，再决定它优先走哪家渠道。
+          <h2 className="text-[15px] font-semibold leading-snug text-ink">模型</h2>
+          <p className="mt-0.5 text-[11px] leading-normal text-ink-faint">
+            挑要开放的模型；已开放的再决定优先走哪家渠道。
           </p>
         </div>
-        <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-overlay/50 px-2.5 py-1 text-[11px] text-ink-faint">
+        <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-overlay/50 px-2 py-1 text-[10.5px] text-ink-faint">
           在册 <b className="font-semibold text-ink-soft">{rows.length}</b>
           <span aria-hidden="true">·</span>已开放 <b className="font-semibold text-ink-soft">{exposedCount}</b>
           <span aria-hidden="true">·</span>未开放 <b className="font-semibold text-ink-soft">{unexposedCount}</b>
@@ -385,7 +389,7 @@ export function SettingsModels({ snapshot }: { snapshot: UiSnapshot | undefined 
 
       <div className="flex min-h-0 flex-1">
         {showList && (
-          <div className={`flex min-h-0 flex-col ${narrow ? "w-full" : "w-[280px] shrink-0"}`}>
+          <div className={`flex min-h-0 flex-col ${narrow ? "w-full" : "w-[216px] shrink-0"}`}>
             <div className="relative mb-2">
               <Search
                 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-faint"
@@ -446,7 +450,7 @@ export function SettingsModels({ snapshot }: { snapshot: UiSnapshot | undefined 
         {showDetail && selectedRow && (
           <div
             className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto ${
-              narrow ? "" : "border-l border-line pl-5"
+              narrow ? "" : "border-l border-line pl-4"
             }`}
           >
             {narrow && (

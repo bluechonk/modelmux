@@ -237,13 +237,10 @@ export function SettingsModal({ open, onOpenChange }: { open: boolean; onOpenCha
         <DialogContent
           // 关闭钮是自绘的（头部那枚），不用组件内置角标，避免两枚重叠
           showCloseButton={false}
-          // 高度随内容伸缩会让切换标签时弹窗上下跳：各分区高度取视口比例上限，内部滚动。
-          // 模型页是左侧列表 + 右侧详情的两栏，需要比其余分区更宽（约 64rem）与略高。
-          className={`fixed left-1/2 top-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-raised shadow-[0_24px_64px_-28px_rgba(0,0,0,0.9)] ${
-            section === "models"
-              ? "h-[min(86vh,46rem)] w-[min(96vw,64rem)]"
-              : "h-[min(80vh,42rem)] w-[min(96vw,48rem)]"
-          }`}
+          // 尺寸**恒定**（所有分区同一宽高）：高度随内容伸缩时，切左侧标签会让弹窗上下跳、
+          // 把背后页面内容顶得移位；宽度按分区变化同理。内容多的分区（模型 / 渠道）由面板
+          // 自身内滚，不撑高弹窗 —— 模型页的两栏因此在固定宽度内做紧凑排布，而不是放大弹窗。
+          className="fixed left-1/2 top-1/2 z-50 flex h-[min(80vh,42rem)] w-[min(96vw,48rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-line bg-raised shadow-[0_24px_64px_-28px_rgba(0,0,0,0.9)]"
           aria-describedby={undefined}
         >
           <div className="flex flex-none items-center gap-3 px-5 pb-3 pt-4">
