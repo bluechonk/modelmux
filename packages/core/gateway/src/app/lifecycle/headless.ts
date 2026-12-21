@@ -930,8 +930,9 @@ export async function runServe(options: ServeOptions): Promise<number> {
     // 版本更新检测：每天一次，结果进控制台顶栏的版本胶囊（见 runtime/update-check.ts）
     startUpdateChecks(() => version(), logLine);
 
-    // 额度保鲜：每 5 分钟并行查一遍全部有账单能力的渠道（控制台的额度展示靠它，
-    // 不再依赖 8 小时的 TTL 或用户手动 `mx bill`）。间隔见 BILLING_REFRESH_INTERVAL_MS。
+    // 额度保鲜：调度 tick 15 秒，逐账号按档位到期才查（活跃 1 分钟 / 空闲 3 分钟，
+    // 见 docs/BILLING-REFRESH.md §2）—— 控制台的额度展示靠它，不依赖 8 小时 TTL
+    // 或用户手动 `mx bill`。tick 间隔见 BILLING_REFRESH_INTERVAL_MS。
     // 每轮结束后对账一次：生效账号在冷却且池内有可用替代时提前切走，不让状态停到
     // 下一次请求 —— 否则空闲期间控制台会一直显示「当前生效: <冷却中>」。
     poolUsage.startBillingRefresher(logLine, () => reconcileCoolingActives(logLine));

@@ -18,8 +18,9 @@ CLI 出口在 `packages/core/gateway/src/app/lifecycle/daemon.ts`。
 
 因此「渠道还剩多少额度」这句话本身是不完整的 —— 它只描述**当前生效的那个账号**。
 `mx bill` 只列渠道级汇总，池里其他账号的额度只能在 Web 账号池页看。
-按账号查询的**能力早就有**（`pool/pool-usage.ts::refreshAccountCredits` 每 3 分钟
-逐个账号查一次并写进账本 `accounts[key].credits`，Web 账号卡片看的就是它），
+按账号查询的**能力早就有**（`pool/pool-usage.ts::refreshAccountCredits` 按账号档位逐个查到
+账本 `accounts[key].credits` —— 活跃 1 分钟 / 空闲 3 分钟，见 [BILLING-REFRESH.md](./BILLING-REFRESH.md) §2；
+Web 账号卡片看的就是它），
 缺的是 **CLI 出口**。
 
 ## 2. `mx bill` 的按账号输出
@@ -91,7 +92,7 @@ mx bill [<cid>] [--accounts]
 
 #### 3.1.1 缓存不否决明确的额度信号
 
-账本快照会**滞后** —— 它由后台每 3 分钟刷新一次，而额度可以在两次刷新之间被打到 0。
+账本快照会**滞后** —— 后台按账号档位刷新（活跃 1 分钟 / 空闲 3 分钟），而额度可以在两次刷新之间被打到 0。
 若第 1 步无条件一票否决，旧快照就会挡住换号判定。
 
 2026-10-28 实测（loomy）：请求失败时快照还停在 `117`，`mx bill` 实时查已经是 `0/0`。

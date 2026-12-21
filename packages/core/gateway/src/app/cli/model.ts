@@ -271,7 +271,7 @@ export async function listPoolModels(json: boolean): Promise<number> {
     }
     console.log();
   }
-  console.log(`账本: ${poolUsagePath()}（账单额度每 8 小时自动刷一次；--refresh 立刻重查）`);
+  console.log(`账本: ${poolUsagePath()}（账单额度按账号档位自动刷新：活跃 1 分钟 / 空闲 3 分钟；--refresh 立刻重查）`);
   return 0;
 }
 
@@ -550,7 +550,7 @@ export async function showPoolUsage(json: boolean, force = false): Promise<numbe
     return 0;
   }
 
-  console.log(`池账本  ${list.length} 个渠道（账单额度每 8 小时自动刷一次）\n`);
+  console.log(`池账本  ${list.length} 个渠道（账单额度按账号档位自动刷新：活跃 1 分钟 / 空闲 3 分钟）\n`);
   for (const channel of list) {
     const cid = channel.config.cid;
     const entry = ledger.channels[cid];
