@@ -195,7 +195,7 @@ UI 的配色、层级与圆角**只在 `index.css` 的 `@theme` 里定义一次*
   打开即出现在 `/v1/models` 且客户端可请求，关闭则摘掉并回 400；关掉最后一个被后端拒绝并 toast。
 - 右详情：选中模型的输入模态、状态徽标、三格规格（上下文 / 最大输出 / 平均速度）与
   **渠道偏好 chips**（「自动」+ 全部候选渠道单选，点选即锁定、选中项带锁图标；写入
-  `<root>/model-prefs.json` 并立刻生效，整家不可用时才顺延，见
+  `<root>/model-prefs.json` 并立刻生效，整家没有可用账号时才顺延（渠道瞬时冷却不算），见
   [POOL-ARCHITECTURE.md](./POOL-ARCHITECTURE.md) §2.4）。未开放时 chips 禁用并提示先开放；
   0 家候选显示警告，1 家只显示静态「仅 xx 可供给」。
 - 规格与供给家数读 `model_registry` / `model_prefs`，平均速度取 `usage?range=7d` 的
