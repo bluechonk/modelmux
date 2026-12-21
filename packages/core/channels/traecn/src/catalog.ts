@@ -582,9 +582,9 @@ function remoteEntries(): ModelEntry[] {
 
 /** 对外暴露的模型 ID 列表（隐藏条目不在其中）。 */
 export function exposedIds(): string[] {
-  // 随包 `models.json` 的 `hidden` 标记**追加**于条目级 hidden：远端条目的 hidden 恒为
-  // false，上游动态新增的条目（如 glm-5.3-flash）只有靠这份随包策略才拦得住
-  // （机制见共享层 `hiddenModelIds`：并集读用户表与随包快照，读不到即抛错）。
+  // 用户表的 `hidden` 标记**追加**于条目级 hidden：远端条目的 hidden 恒为
+  // false，上游动态新增的条目（如子代理档位）只有靠这份表才拦得住
+  // （机制见共享层 `hiddenModelIds`：并集读用户表与随包快照，两处都读不到时返回空集）。
   const policyHidden = hiddenModelIds(import.meta.url);
   return loadCatalog()
     // 归一化口径一并判：本渠道上游惯用 `-Official` / 日期尾饰，池层会把这类

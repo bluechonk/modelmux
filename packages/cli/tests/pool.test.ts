@@ -1,5 +1,5 @@
 /**
- * 仓库级入口冒烟：注册全部渠道 → 一个网关对外暴露**模型家族**的裸模型名。
+ * 仓库级入口冒烟：注册全部渠道 → 一个网关只列在册全集中由 `expose` 开放的裸模型名。
  *
  * 存储根指向临时目录：注册全部渠道后，任何 `paths.*` 调用都会解析到
  * `<root>/<cid>/`，本测试绝不碰真实主目录。
@@ -80,16 +80,16 @@ describe("仓库级模型池", () => {
     assert.equal(per.length, ACTIVE_CIDS.length, "逐渠道报告");
   });
 
-  it("/v1/models 只返回对外家族的裸模型名", async () => {
+  it("/v1/models 只返回开放的裸模型名", async () => {
     const resp = await fetch(`http://${running.addr}/v1/models`);
     assert.equal(resp.status, 200);
     const payload = (await resp.json()) as { data: Array<{ id: string; owned_by: string }> };
     const ids = payload.data.map((m) => m.id).sort();
     assert.ok(ids.includes("deepseek-v4.1-flash"), `应包含 deepseek-v4.1-flash（实际 ${ids.join(", ")}）`);
-    assert.ok(!ids.includes("glm-5.3-flash"), "glm 已移出对外家族");
+    assert.ok(!ids.includes("glm-5.3-flash"), "glm 在册未开放");
     assert.ok(
       payload.data.every((m) => gw.isPoolModel(m.id)),
-      "对外 id 全部属于对外家族",
+      "对外 id 全部属于开放集合",
     );
     assert.ok(
       payload.data.every((m) => gw.canonicalOf(m.id) === m.id),
@@ -97,8 +97,8 @@ describe("仓库级模型池", () => {
     );
     const ownerOf = (id: string): string => payload.data.find((m) => m.id === id)!.owned_by;
     assert.equal(ownerOf("deepseek-v4.1-flash"), "deepseek");
-    assert.ok(!ids.includes("kimi-k3.1-pro"), "kimi-k3.1-pro 已移出对外家族");
-    assert.ok(!ids.includes("qwen3.8-flash"), "qwen3.8-flash 已移出对外家族");
+    assert.ok(!ids.includes("kimi-k3.1-pro"), "kimi-k3.1-pro 在册未开放");
+    assert.ok(!ids.includes("qwen3.8-flash"), "qwen3.8-flash 在册未开放");
   });
 
   it("同一个模型的候选是**多家**渠道（按剩余额度降序，渠道由网关挑）", () => {
@@ -145,13 +145,13 @@ describe("仓库级模型池", () => {
     assert.equal(gw.isClientModelId("qwen3.8-max"), false, "在册未开放 → 客户端请求仍要 400");
   });
 
-  it("池 id 与候选渠道的一致性（家族内 / 有货 / 候选都是已注册渠道）", () => {
+  it("池 id 与候选渠道的一致性（在册 / 有货 / 候选都是已注册渠道）", () => {
     const known = new Set(ACTIVE_CIDS);
     // POOL_MODELS 是 Proxy（每次属性访问都重建快照），先落一份本地快照再遍历
     const pooled = [...gw.POOL_MODELS];
     assert.ok(pooled.length > 0, "POOL_MODELS 不应为空");
     for (const id of pooled) {
-      assert.ok(gw.isPoolModel(id), `池 id 必须是对外家族名：${id}`);
+      assert.ok(gw.isPoolModel(id), `池 id 必须是在册模型：${id}`);
       assert.equal(gw.canonicalOf(id), id, `池 id 必须是 canonical：${id}`);
       const cands = gw.poolCandidates(id);
       assert.ok(cands.length > 0, `池 id 至少有一个候选渠道：${id}`);
@@ -161,7 +161,7 @@ describe("仓库级模型池", () => {
     }
   });
 
-  it("家族外模型名 → 400 unknown_model", async () => {
+  it("不在开放集合的模型名 → 400 unknown_model", async () => {
     const post = (model: string) =>
       fetch(`http://${running.addr}/v1/chat/completions`, {
         method: "POST",
@@ -171,7 +171,7 @@ describe("仓库级模型池", () => {
     const bare = await post("no-such-model-anywhere-xyz");
     assert.equal(bare.status, 400);
     assert.equal(((await bare.json()) as { error: { code: string } }).error.code, "unknown_model");
-    // 非家族模型（网关不代理家族外的模型名）
+    // 不在开放集合（网关只放行 `expose` 里的 canonical 裸模型名）
     for (const model of ["longcat-2.5", "deepseek-v4-flash", "deepseek-v4-pro"]) {
       const other = await post(model);
       assert.equal(other.status, 400, model);
@@ -179,7 +179,7 @@ describe("仓库级模型池", () => {
     }
   });
 
-  it("有效的家族名请求：测试环境无凭据 → 503 not_authenticated", async () => {
+  it("开放的池模型请求：测试环境无凭据 → 503 not_authenticated", async () => {
     const model = gw.POOL_MODELS[0];
     assert.ok(model, "池里有模型");
     const resp = await fetch(`http://${running.addr}/v1/chat/completions`, {

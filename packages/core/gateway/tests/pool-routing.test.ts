@@ -1,5 +1,5 @@
 /**
- * 公共模型池：**策略单元**（模型家族/别名、归一化匹配、跨渠道候选、账本）。
+ * 公共模型池：**策略单元**（在册 canonical / 别名、归一化匹配、跨渠道候选、账本）。
  *
  * 端到端的请求路径见 `pool.test.ts`；这里只测纯逻辑与落盘，全部离线。
  * 归一化表里的每一条都取自各渠道的**实测目录写法**（见 docs/POOL-ARCHITECTURE.md §2）。
@@ -84,12 +84,12 @@ describe("1. 归一化：各渠道实测写法都能收敛", () => {
   }
 });
 
-describe("2. 模型家族：canonical 归并 + 别名", () => {
-  it("家族内写法归一（大小写 / 连字符版本号 / 包装前缀 / 尾饰）", () => {
+describe("2. 在册模型：canonical 归并 + 别名", () => {
+  it("在册写法归一（大小写 / 连字符版本号 / 包装前缀 / 尾饰）", () => {
     assert.equal(canonicalOf("deepseek-v4.1-flash"), "deepseek-v4.1-flash");
     assert.equal(canonicalOf("DeepSeek-V4.1-Flash"), "deepseek-v4.1-flash");
     assert.equal(canonicalOf("sn-deepseek-v4-1-flash"), "deepseek-v4.1-flash");
-    assert.equal(canonicalOf("DeepSeek-V4-Flash-Official"), null, "v4-flash 已移出家族");
+    assert.equal(canonicalOf("DeepSeek-V4-Flash-Official"), null, "v4-flash 不在册");
     // deepseek-v4-pro 在**在册全集**里，但默认不开放：客户端名判定要看 expose
     assert.equal(canonicalOf("deepseek-v4-pro"), "deepseek-v4-pro");
     assert.equal(isClientModelId("deepseek-v4-pro"), false, "未开放的模型客户端请求要 400");
@@ -109,7 +109,7 @@ describe("2. 模型家族：canonical 归并 + 别名", () => {
     assert.equal(canonicalOf("glm-5.3-flashx"), "glm-5.3-flashx", "x 后缀是另一个在册型号");
     assert.equal(isClientModelId("glm-5.3-flashx"), false, "在册但未开放 → 客户端请求仍要 400");
     assert.equal(canonicalOf("kimi-k2.6"), null);
-    assert.equal(canonicalOf("longcat-2.5"), null, "longcat-2.5 已移出家族");
+    assert.equal(canonicalOf("longcat-2.5"), null, "longcat-2.5 不在册");
     assert.equal(canonicalOf("deepseek-v4-pro"), "deepseek-v4-pro");
     assert.equal(canonicalOf("deepseek-v4-flash-vision-exp"), null);
     assert.equal(isPoolModel("glm-5.3-flashx"), true, "在册全集包含它就认得出");
@@ -121,7 +121,7 @@ describe("3. poolCandidates：跨渠道收集（按账号池剩余额度降序�
     clearChannels();
     setChannel(stubChannel("alpha", ["DeepSeek-V4.1-Flash"]));
     setChannel(stubChannel("beta", ["sn-deepseek-v4-1-flash", "deepseek-v4.1-flash"]));
-    // qwenworkcn 桩只供家族外写法：不进候选（家族表是硬边界）
+    // qwenworkcn 桩声明供已登记该供给、但默认未开放的 kimi-k3.1-pro：不进候选（在册全集是硬边界，expose 不放行）
     setChannel(stubChannel("qwenworkcn", ["kimi-k3.1-pro"]));
 
     // 上游 id 由**注册表**逐渠道声明（不再从目录原始写法推）：候选里带的是规范名，
@@ -221,13 +221,13 @@ describe("3. poolCandidates：跨渠道收集（按账号池剩余额度降序�
     clearChannels();
     setChannel(stubChannel("alpha", ["DeepSeek-V4.1-Flash"]));
     setChannel(stubChannel("beta", ["sn-deepseek-v4-1-flash", "deepseek-v4.1-flash"]));
-    // qwenworkcn 桩供已移出家族的 kimi：不该出现在池视图里
+    // qwenworkcn 桩登记了 kimi 的供给（使其在册），但未开放：不该出现在池视图里
     setChannel(stubChannel("qwenworkcn", ["kimi-k3.1-pro"]));
     const pool = [...POOL_MODELS];
     assert.deepEqual(
       pool,
       ["deepseek-v4.1-flash"],
-      "只列有货的 canonical 模型（别名 deepseek-flash 与已移出的 kimi 都不出现）",
+      "只列有货的 canonical 模型（别名 deepseek-flash 与未开放的 kimi 都不出现）",
     );
   });
 

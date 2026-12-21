@@ -289,7 +289,7 @@ check(
 
 /** 剥掉注释后再查字面量（JSDoc 里的示例 id 是文档，不是代码持有的模型知识）。 */
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-// 只认**引号包起来的**模型名字面量：路由/家族表里出现它们才是持有模型知识。
+// 只认**引号包起来的**模型名字面量：共享层代码里出现它们才是持有模型知识。
 const VENDOR_MODEL_RE = /"(?:deepseek|glm|qwen|kimi|doubao)-[a-z0-9.-]+"/i;
 const gatewaySrc = join(repo, "packages", "core", "gateway", "src");
 const walkSrc = (dir) =>

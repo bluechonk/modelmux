@@ -74,7 +74,7 @@ function makeChannel(cid: string, exposed: string[]): Channel {
       resolveConfig: () => ({ baseUrl: "http://127.0.0.1:1" }),
     },
     catalog: {
-      // 对外模型池只收家族表里的名字；纯非家族名（如 qwen 档位 / longcat）不进快照。
+      // 对外模型池只收在册全集里由 `expose` 开放、且有渠道供给的名字；不在册的名字（如 qwen 档位 / longcat）不进快照。
       exposedIds: () => exposed,
       resolveModel: (name: string) => name,
     },
@@ -93,10 +93,10 @@ describe("统一模型目录快照", () => {
     process.env["MODELMUX_HOME"] = root;
 
     clearChannels();
-    // 一个渠道供对外型号；另一个只供家族外的名字（不进池）
+    // 一个渠道供开放模型；另一个只供不在册的 deepseek-v4-flash 和已登记供给但在册未开放的 kimi-k3.1-pro（都不进对外池）
     setChannel(makeChannel(CID, ["deepseek-v4.1-flash"]));
-    // qwenworkcn 桩只供家族外写法：deepseek-v4-flash 与已移出家族的 kimi-k3.1-pro
-    // 都不该进快照。
+    // qwenworkcn 桩登记了 kimi-k3.1-pro 的供给（使其在册），但默认未开放；
+    // 而 deepseek-v4-flash 不在册（登记会被忽略）。两者都不该进快照。
     setChannel(makeChannel("qwenworkcn", ["deepseek-v4-flash", "kimi-k3.1-pro"]));
   });
 
@@ -106,7 +106,7 @@ describe("统一模型目录快照", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it("生成快照：每个对外模型一条（家族外不进池），来源标 registry", () => {
+  it("生成快照：每个对外模型一条（不在册与在册未开放都不进对外池），来源标 registry", () => {
     const catalog = buildCatalog();
     assert.equal(Object.keys(catalog.models).length, poolModelIds().length, "只有已开放且能供给的模型进对外池");
     const entry = catalog.models["deepseek-v4.1-flash"];

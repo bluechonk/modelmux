@@ -47,7 +47,7 @@ describe("统一模型注册表", () => {
     const { registry, source, error } = loadModelRegistry();
     assert.equal(source, "builtin");
     assert.equal(error, undefined);
-    // 随包默认表必须含家族全部型号
+    // 随包默认表必须含在册全部型号
     for (const id of ["deepseek-v4.1-flash"]) {
       assert.ok(registry.models[id], `缺 ${id}`);
     }
@@ -180,7 +180,7 @@ describe("统一模型注册表", () => {
     });
     assert.equal(loadModelRegistry().source, "builtin");
 
-    // 不在家族表里的型号
+    // 不在册的型号
     writeRegistry({
       version: 1,
       models: {
@@ -218,7 +218,7 @@ describe("统一模型注册表", () => {
     assert.equal(written.models, undefined);
     assert.deepEqual(setExposedModel("glm-5.3-flash", false), ["deepseek-v4.1-flash"]);
     assert.throws(() => setExposedModel("deepseek-v4.1-flash", false), /至少要开放一个模型/);
-    // 未知模型（别名可以，家族外不行）
+    // 未知模型（别名可以，不在册的模型名不行）
     assert.deepEqual(setExposedModel("deepseek-flash", true), ["deepseek-v4.1-flash"]);
     assert.throws(() => setExposedModel("nope", true), /unknown model/);
   });
@@ -231,7 +231,7 @@ describe("统一模型注册表", () => {
   });
 
   it("随包默认表本身可被正常解析（构建产物没被改坏）", () => {
-    // 直接读仓库里的随包表，确认它是合法 JSON 且家族型号齐全
+    // 直接读仓库里的随包表，确认它是合法 JSON 且登记的在册型号齐全
     const bundled = JSON.parse(
       readFileSync(new URL("../models.json", import.meta.url), "utf8"),
     ) as { models: Record<string, unknown> };

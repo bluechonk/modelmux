@@ -2,8 +2,8 @@
  * 协议入站端到端（makeApp + 假上游，openai 线型全链路）。
  *
  * 协议形态的**单元级**断言见 protocol-adapters.test.ts（翻译器与回程编码器）；
- * 本文件钉的是接线层：端点路由、模型名解析（家族裸名 + Claude Desktop 角色映射 +
- * 家族外 400）、错误信封按协议分发、count_tokens 端点，以及转发管线对协议客户端的完整事件流。
+ * 本文件钉的是接线层：端点路由、模型名解析（开放裸名 + Claude Desktop 角色映射 +
+ * 未开放/不在册 400）、错误信封按协议分发、count_tokens 端点，以及转发管线对协议客户端的完整事件流。
  */
 
 import assert from "node:assert/strict";
@@ -24,7 +24,7 @@ const CID = "stub";
 
 /** 合成渠道：openai 线型，上游指向测试内嵌的假服务器。 */
 function makeChannel(cid: string, base: string): Channel {
-  // 候选渠道由统一注册表声明（与线上同口径）：家族里唯一的池型号，
+  // 候选渠道由统一注册表声明（与线上同口径）：唯一开放的池模型，
   // 否则「角色名 → 池模型」的映射没有可用渠道，请求会 400
   registerChannelSupply(cid, ["deepseek-v4.1-flash"]);
 
@@ -69,7 +69,7 @@ function makeChannel(cid: string, base: string): Channel {
       resolveConfig: () => ({ baseUrl: base }),
     },
     catalog: {
-      // 家族里的池型号全供：角色名映射要真正走通选路，缺供给时对应槽会 400
+      // 注册表声明的供给全供：角色名映射要真正走通选路，缺供给时对应槽会 400
       exposedIds: () => ["deepseek-v4.1-flash"],
       resolveModel: (n: string) => n,
     },
@@ -138,7 +138,7 @@ describe("协议入站端点（假上游全链路）", () => {
     delete process.env["MODELMUX_HOME"];
   });
 
-  it("/v1/messages 流式：事件序为 Anthropic 形态，上游模型保持家族名", async () => {
+  it("/v1/messages 流式：事件序为 Anthropic 形态，上游模型保持 canonical 名", async () => {
     const resp = await fetch(`http://${gw.addr}/v1/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -176,7 +176,7 @@ describe("协议入站端点（假上游全链路）", () => {
     assert.equal(payload["type"], "message");
   });
 
-  it("/v1/messages 家族外且非角色名 → 400，不静默兜底", async () => {
+  it("/v1/messages 不在册且非角色名 → 400，不静默兜底", async () => {
     const resp = await fetch(`http://${gw.addr}/v1/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

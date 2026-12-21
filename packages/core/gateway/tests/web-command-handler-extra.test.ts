@@ -295,7 +295,7 @@ describe("modelChannels / setModelChannel", () => {
     const missing = await handle({ action: "setModelChannel", admin: true, args: { cid: "wch" } });
     assert.equal(missing.ok, false);
 
-    // 家族外模型：canonicalOf 返回 null → setPreferredChannel 抛错 → 转成 err
+    // 不在册的模型：canonicalOf 返回 null → setPreferredChannel 抛错 → 转成 err
     const unknown = await handle({ action: "setModelChannel", admin: true, args: { model: "totally-unknown-model", cid: "wch" } });
     assert.equal(unknown.ok, false);
     assert.match(unknown.error ?? "", /unknown model/);

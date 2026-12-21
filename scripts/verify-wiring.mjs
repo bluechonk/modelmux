@@ -154,10 +154,10 @@ for (const cid of channelDirs) {
 
 const CHANNEL_ID_RE = new RegExp(`["'\`](${channelDirs.join("|")})["'\`]`);
 const MODEL_NAME_RE = /["'`](?:deepseek|glm|qwen|kimi|doubao|hunyuan|minimax|sensenova)-[a-z0-9.-]+["'`]/i;
-// 例外：`pool/model-family.ts` 是**对外模型家族**的唯一声明点 —— 家族名是产品面
-// （`AGENTS.md` 的「约定」）；其余共享层文件仍不得持有模型名。
-const FAMILY_FILE_REL = "packages/core/gateway/src/pool/model-family.ts";
-// 它们与现有渠道 cid 不重叠，因此不需要白名单 —— 真出现同名渠道时命中会被如实报出。
+// 例外：无 —— 模型名与上游 id 的唯一声明点是数据文件
+// `packages/core/gateway/models.json`，共享层任何文件都不得硬编码。
+// 上面两条正则的字面量集合与现有渠道 cid 不重叠，因此不需要白名单 ——
+// 真出现同名渠道时命中会被如实报出。
 
 const gatewaySrc = join(repo, "packages", "core", "gateway", "src");
 function walk(dir, out = []) {
@@ -170,10 +170,8 @@ function walk(dir, out = []) {
 }
 for (const file of walk(gatewaySrc)) {
   const rel = file.slice(repo.length + 1).replace(/\\/g, "/");
-  // 家族表是**产品面策略的唯一落点**：模型名（家族/别名/偏好族）与收窄策略的渠道指定
-  // （SINGLE_CHANNEL_SUPPLY）都在这里声明 —— 模型名与渠道 id 两类校验都豁免它。
-  // 其余共享层文件照旧：模型名与渠道 id 一律不得硬编码。
-  if (rel === FAMILY_FILE_REL) continue;
+  // 产品面的模型名与上游 id 只在数据文件 `packages/core/gateway/models.json` 里声明，
+  // 共享层任何文件（含 `model-family.ts`，它只做派生视图）都不得硬编码模型名与渠道 id。
   const code = stripComments(readFileSync(file, "utf8"));
   // **逐处命中**都要判：`String.match`（非 global）只返回第一处，先出现一个无害命中就会
   // 让后面真正的渠道 id 溜过去（2026-11-08 评审复现）。用全局正则把所有命中都拿出来判。

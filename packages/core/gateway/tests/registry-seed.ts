@@ -53,7 +53,7 @@ interface RegistryDoc {
   }>;
 }
 
-/** 默认规格（测试只关心路由，不关心窗口数值）。glm / qwen3.8-flash / kimi-k3.1-pro 已移出对外家族，不再作种子。 */
+/** 默认规格（测试只关心路由，不关心窗口数值）。glm / qwen3.8-flash / kimi-k3.1-pro 在随包注册表里在册但默认未开放，本桩不登记它们的供给。 */
 const SPEC: Record<string, { contextWindow: number; maxOutput: number }> = {
   "deepseek-v4.1-flash": { contextWindow: 1_000_000, maxOutput: 128_000 },
 };
@@ -86,7 +86,7 @@ export function registerChannelSupply(
     }
   }
   for (const item of exposed) {
-    // 两种形态：`"model"`（上游写法与对外名相同）或 `["对外写法", "上游写法"]`
+    // 两种形态：`"model"`（上游写法与对外名相同）或 `["对外写法", "上游写法"]`；写入用户注册表，不在随包在册全集里的名字会被忽略
     const [raw, upstream] = Array.isArray(item) ? item : [item, item];
     const key = canonicalKey(raw);
     if (!key) continue;

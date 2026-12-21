@@ -477,7 +477,8 @@ describe("model-family / model-prefs", () => {
   it("isClientModelId：只认对外公布的裸名", () => {
     assert.equal(isClientModelId("deepseek-v4.1-flash"), true);
     assert.equal(isClientModelId("DeepSeek-V4.1-Flash"), true);
-    // 历史别名与渠道目录写法：内部能归一，但客户端不许用；qwen3.8-flash / kimi-k3.1-pro 已移出家族
+    // 历史别名与渠道目录写法：内部能归一，但客户端不许用；qwen3.8-flash / kimi-k3.1-pro
+  // 在册但默认未开放，同样不放行
     assert.equal(isClientModelId("deepseek-flash"), false);
     assert.equal(isClientModelId("sn-deepseek-v4-1-flash-1017"), false);
     assert.equal(isClientModelId("qwen3.8-flash"), false);
