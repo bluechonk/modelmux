@@ -5,14 +5,14 @@
  *   - 只放行注册表 `expose` 开放的裸模型名：不在开放集合一律 400（**请求问题**）
  *   - 候选渠道由 `poolCandidates()` 按账号池剩余额度降序排好（网关挑渠道，客户端不指定）
  *   - 未登录 / 账号池无健康账号的渠道不进路由；全部不可用时回 503（**可用性问题**）
- *   - 冷却只排除渠道，全池都在冷却时回退到完整候选（服务不能因此不可用）
+ *   - 渠道冷却只影响排序候选的剔除；模型级偏好在**池内仍有可用账号**时保持锁定
  *
  * 铁律：只读渠道目录与账本，不发上游请求。
  */
 
 import type { ServerResponse } from "node:http";
 
-import { activeAccountHealth } from "../../runtime/account-pool.js";
+import { activeAccountHealth, hasUsableAccount } from "../../runtime/account-pool.js";
 import { getRequestLog, noteRequestRoute, type RouteSkipReason } from "../../runtime/log-store.js";
 import { poolCandidates, type PoolCandidate } from "../../pool/pool-targets.js";
 import { channelContextWindowOf } from "../../pool/model-registry.js";
@@ -165,11 +165,17 @@ export function resolvePoolRoute(
     return null;
   }
 
-  const available = fit.filter((c) => {
+  // 两层剔除：`healthy` 只剔终态（凭据失效），`available` 再剔渠道级瞬时冷却。
+  // 分成两层是为了让模型级偏好能复核后者 —— 渠道冷却只是「刚失败过」的回退信号，
+  // 不等于整家不能服务。
+  const healthy = fit.filter((c) => {
     if (activeAccountHealth(c.cid) === "unauthorized") {
       skipped.push({ cid: c.cid, why: "unauthorized" });
       return false;
     }
+    return true;
+  });
+  const available = healthy.filter((c) => {
     if (isCooling(c.cid)) {
       skipped.push({ cid: c.cid, why: "cooling" });
       return false;
@@ -177,24 +183,38 @@ export function resolvePoolRoute(
     return true;
   });
   // 模型级偏好是**锁定**而不是「置顶」：用户表达的是「这个模型只走这家」。
-  // 只要偏好渠道仍可用（在候选里、且没被冷却 / 凭据失效剔掉），attempts 就只有它；
-  // 它整体不可用（冷却、凭据失效、渠道关闭 / 未注册）才顺延到其余候选 —— 否则
-  // 「我设了 codebuddy 优先，日志却跑到 traecn」正是这么发生的（用户口径 2026-12-16）。
+  // 顺延的条件是「整家真不可用」—— 凭据终态、池里没有任何可用账号、渠道关闭 / 未注册；
+  // 渠道级瞬时冷却（`noteFailure` 的 60 秒回退）**不构成**顺延理由，只要池里还有可用账号
+  // 就守住锁定，由账号轮换去避开坏账号。否则多账号池会被一次上游抖动整家踢出 60 秒
+  //（实测 2026-12-21：本机 DNS 中断把全部渠道打成冷却，锁了 loomy 却顺延到额度耗尽的
+  // raccoon，用户看到「锁了还跑到别家」）。
   const preferred = preferredChannelOf(target);
-  const pinned =
+  const findPreferred = (list: PoolCandidate[]): PoolCandidate | null =>
     preferred === null
       ? null
-      : available.find((c) => c.cid.toLowerCase() === preferred.toLowerCase()) ?? null;
+      : list.find((c) => c.cid.toLowerCase() === preferred.toLowerCase()) ?? null;
+  let pinned = findPreferred(available);
+  if (pinned === null) {
+    const coolingPreferred = findPreferred(healthy);
+    if (coolingPreferred !== null && hasUsableAccount(coolingPreferred.cid)) {
+      pinned = coolingPreferred;
+      // 复核通过：它没被终态剔掉，只是瞬时冷却，不该记成「已跳过」
+      const at = skipped.findIndex((s) => s.cid === coolingPreferred.cid && s.why === "cooling");
+      if (at >= 0) skipped.splice(at, 1);
+    }
+  }
   if (pinned !== null) {
     logger(`pool: pinned ${pinned.cid} for ${target}（模型级偏好：只走这一家）`);
   } else if (preferred !== null && available.length > 0) {
-    logger(`pool: preferred channel ${preferred} unusable for ${target}（冷却 / 凭据失效 / 未注册）；顺延到其余候选`);
+    logger(
+      `pool: preferred channel ${preferred} unusable for ${target}（无可用账号 / 凭据失效 / 未注册）；顺延到其余候选`,
+    );
   }
   const attempts = (pinned !== null ? [pinned] : available.length > 0 ? available : fit).slice(
     0,
     maxPoolAttempts(),
   );
-  if (available.length === 0) {
+  if (available.length === 0 && pinned === null) {
     // 只记录异常路径：候选被过滤属设计内行为，逐请求输出会在冷却窗口内产生大量重复日志
     logger(
       `pool: all ${authed.length} logged-in candidate(s) unavailable (cooling down or unauthorized) (${target}); falling back to retry`,

@@ -168,6 +168,26 @@ function seedAccount(cid: string): void {
   captureActive(cid);
 }
 
+/** 往池里再塞 `n` 个健康账号（模拟 loomy 那种多账号池）。 */
+function seedExtraAccounts(cid: string, n: number): void {
+  const file = join(paths.channelDir(cid), "accounts.json");
+  const idx = JSON.parse(readFileSync(file, "utf8")) as {
+    accounts: Array<Record<string, unknown>>;
+  };
+  for (let i = 0; i < n; i += 1) {
+    idx.accounts.push({
+      key: `${cid}-extra-${i}`,
+      uid: `u-extra-${i}`,
+      domain: "d",
+      label: `extra-${i}`,
+      added_at: "2026-12-21T00:00:00.000Z",
+      last_used_at: "2026-12-21T00:00:00.000Z",
+      health: "ok",
+    });
+  }
+  writeFileSync(file, `${JSON.stringify(idx, null, 2)}\n`, "utf8");
+}
+
 // ── 用例 ──────────────────────────────────────────────────────────────────────
 
 describe("路由剔除凭据失效（unauthorized）的渠道", () => {
@@ -240,6 +260,10 @@ describe("路由剔除凭据失效（unauthorized）的渠道", () => {
  *
  * 回归来源（2026-12-16 用户实测）：设了偏好 codebuddy，日志里却看到 traecn 承接 ——
  * 旧的「置顶」语义在偏好渠道冷却 / 失败时静默换家，与用户表达的「只走这家」不一致。
+ *
+ * 「整家不可用」= 没有可用账号 / 凭据终态 / 渠道未注册，**不含**渠道级瞬时冷却：
+ * 冷却只是「刚失败过」的 60 秒回退信号，多账号池里还有健康账号时该由账号轮换处理
+ *（2026-12-21 实测：本机 DNS 中断把全部渠道打成冷却，锁了 loomy 却顺延到额度耗尽的 raccoon）。
  */
 describe("模型级偏好：锁定偏好渠道，整家不可用才顺延", () => {
   let root = "";
@@ -292,12 +316,52 @@ describe("模型级偏好：锁定偏好渠道，整家不可用才顺延", () =
     markActiveHealth("ok", "beta");
   });
 
-  it("偏好渠道冷却中 → 顺延其余候选", () => {
+  it("偏好渠道冷却中但池内有可用账号 → 仍锁定它（不顺延）", () => {
     setPreferredChannel("deepseek-v4.1-flash", "beta");
     poolUsage.noteFailure("beta", undefined, 60_000);
     const route = resolvePoolRoute("deepseek-v4.1-flash", 0, {} as ServerResponse, () => {});
     assert.ok(route !== null);
-    assert.deepEqual(route.attempts.map((c) => c.cid), ["alpha"]);
+    assert.deepEqual(
+      route.attempts.map((c) => c.cid),
+      ["beta"],
+      "渠道级瞬时冷却不代表整家不可用：beta 的账号仍健康，锁定必须守住",
+    );
+    poolUsage.noteSuccess("beta"); // 清冷却，别漏给后续用例
+  });
+
+  it("偏好渠道冷却中且没有任何可用账号 → 顺延其余候选", () => {
+    setPreferredChannel("deepseek-v4.1-flash", "beta");
+    poolUsage.noteFailure("beta", undefined, 60_000);
+    markActiveHealth("error", "beta"); // 唯一账号被熔断 → 整家确实没货
+    const route = resolvePoolRoute("deepseek-v4.1-flash", 0, {} as ServerResponse, () => {});
+    assert.ok(route !== null);
+    assert.deepEqual(
+      route.attempts.map((c) => c.cid),
+      ["alpha"],
+      "无可用账号才是顺延条件",
+    );
+    markActiveHealth("ok", "beta");
+    poolUsage.noteSuccess("beta");
+    setPreferredChannel("deepseek-v4.1-flash", null);
+  });
+
+  // 放在最后：它会把 beta 变成多账号池，前面的用例都按单账号写。
+  it("多账号池：生效账号熔断 + 渠道冷却 → 仍锁定该家（回归 2026-12-21）", () => {
+    // 线上形状：loomy 5 个账号只有当前那个撞上上游故障，渠道被 `noteFailure` 冷却 60 秒，
+    // 其余账号全健康 —— 旧实现把整家踢出候选，请求顺延到额度耗尽的 raccoon。
+    seedExtraAccounts("beta", 4);
+    setPreferredChannel("deepseek-v4.1-flash", "beta");
+    poolUsage.noteFailure("beta", undefined, 60_000);
+    markActiveHealth("error", "beta");
+    const route = resolvePoolRoute("deepseek-v4.1-flash", 0, {} as ServerResponse, () => {});
+    assert.ok(route !== null);
+    assert.deepEqual(
+      route.attempts.map((c) => c.cid),
+      ["beta"],
+      "同池还有 4 个健康账号，不构成「整家不可用」",
+    );
+    markActiveHealth("ok", "beta");
+    poolUsage.noteSuccess("beta");
     setPreferredChannel("deepseek-v4.1-flash", null);
   });
 });
