@@ -993,8 +993,8 @@ ZCode 会话（session `d2b4c141`，30 次请求）调 `traecn/deepseek-v4.1-fla
   - 旧协议：`POST https://api.trae.com.cn/cloudide/api/v3/trae/oauth/ExchangeToken`，
     body 为 `{ClientID, RefreshToken, ClientSecret, UserID}`；假参数返回 401
     `20101 refresh token is invalid`。
-  - 授权页对 `code_challenge` / `code_challenge_method=S256` **原样接受**（实测 200 并回显），
-    与「PKCE 不可用」的旧说法不冲突——那说的是设备码流 `oauth/Authorize`（404），不是 web 授权页。
+- PKCE 按流分两种结果：web 授权页对 `code_challenge` / `code_challenge_method=S256`
+  **原样接受**（实测 200 并回显）；设备码流的 `oauth/Authorize` 对该参数 **404**（实测）。
   - 新协议要求**登录时生成 EC P-256 设备密钥对并整份保存**，续期用同一把私钥签
     DeviceProof；只存 token 不存私钥，token 一过期凭据即废。本仓目前没有这条链路。
   - **旧端点下线有自动提示**：续期拿到 404/405 或非 JSON 响应（网关 HTML 页）时，

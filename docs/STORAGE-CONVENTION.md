@@ -14,7 +14,7 @@
 
 ```
 ~/.modelmux/                 ← 唯一存储根（MODELMUX_HOME 可覆盖）
-├── prefs.json                   ← 预留（曾用于正文抓取开关，已改为恒开启，当前无写入方）
+├── prefs.json                   ← 根级偏好（`auto_start` 等；代码只读不写，缺失按默认生效）
 ├── gateway.pid                  ← 仓库级网关监督进程 PID（不属于任何渠道）
 ├── gateway-worker.pid           ← 仓库级网关 worker PID（监督进程维护）
 ├── watchdog.pid                 ← 外部守护常驻模式单实例锁（scripts/mx-watchdog.mjs；--once 不留此文件）

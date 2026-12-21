@@ -96,7 +96,7 @@ RACCOON_OFFICE_PREFIX  = '/api/web/office/v3'      # 每日积分领取状态挂
 | `Accept` | 对话 `text/event-stream`；JSON 端点 `application/json` | 否 | — | 参考实现对话用 `*/*` `[参考]`，本仓用更严格的子集 `[实测]` |
 | `X-Org-Code` | `office_identity`（个人账号为空串） | 否 | 随凭据 | 参考实现**完全不发**该头 `[参考]` |
 | `X-Raccoon-Language` | 固定 `zh` | 否 | — | 参考实现只在签到链路发 `[参考]` |
-| `X-Client-Platform` | 固定 `desktop-windows-x64` | 否 | — | 客户端身份六件套之一，由 `buildChatHeaders` 下发（旧文档写 `desktop-windows`） |
+| `X-Client-Platform` | 固定 `desktop-windows-x64` | 否 | — | 客户端身份六件套之一，由 `buildChatHeaders` 下发 |
 | `x-client-version` | 固定 `v1.1.5`（小写头名） | 否 | — | 必须匹配 `v?<x.y.z>`，不合法时整组身份头被上游丢弃 |
 | `x-client-device-id` | access_token 派生的 32 hex | 否 | — | 按令牌派生而非落盘的 `device_id`；凭据里不存设备指纹 |
 | `User-Agent` | 固定 `Raccoon Work/1.1.5 (Windows)` | 否 | — | 基础对话族**不带**，只有 JSON 端点族（`jsonHeaders`）带；参考实现把 UA 做成可配 `[参考]` |
