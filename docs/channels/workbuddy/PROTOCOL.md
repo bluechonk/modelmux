@@ -41,9 +41,17 @@
 
 ### 1.1 模型目录端点
 
-**对外暴露范围**：随包 `models.json` 给 `glm-5.3-flash` 标了 `hidden` —— 网关里
-glm 已移出对外家族，本渠道只供 `deepseek-v4.1-flash`。隐藏集合由共享层
-`hiddenModelIds()` 并集读用户表与随包快照（读不到即抛错），目录数据照常保留。
+**本渠道供给的模型**：统一注册表里声明了 18 个 WorkBuddy 上游条目（含 `deepseek-v4.1-flash`、
+`glm-5.3-flash`、`glm-5.3`、`deepseek-v4-pro` 等），都在册，默认只开放
+`deepseek-v4.1-flash`。开放哪些由注册表 `expose` 决定（机制见
+[MODEL-CATALOG.md](../../MODEL-CATALOG.md) §2）；用户可在设置 → 模型或
+`mx model expose|unexpose <模型名>` 自行开关。
+
+本渠道没有随包模型快照（渠道包根与 bundle 的 `dist/models/` 均无本渠道文件）。
+`catalog.exposedIds()` 的隐藏过滤来自 `hiddenModelIds()`：它并集读用户表
+（`channels/workbuddy/models.json`）与随包快照，**随包快照读不到时为空集、不抛错**
+（`packages/core/gateway/src/runtime/channel-models.ts:113`）。本渠道用户表的条目
+均无 `hidden: true`，隐藏集合为空，目录数据照常保留。
 
 | 端点 | 用途 | 实测 |
 | --- | --- | --- |
@@ -105,8 +113,6 @@ glm 已移出对外家族，本渠道只供 `deepseek-v4.1-flash`。隐藏集合
 
 - **glm-5.3-flash 供给实测（2026-11-14）**：目录条目 `maxInputTokens: 1000000` /
   `maxOutputTokens: 131072` / `credits x0.08`（`/v3/config` 的 `models[]`）。
-  覆盖 v4 系含未在 cli 名单的 `-ioa` 变体，非高峰 5 折）；`data.modelTiers[]` 的
-  订阅优先集合（`tier-standard-2026q3`）只含 glm / kimi，不含 DeepSeek。
 - **响应顶层结构**（实测 2026-11-14，61,600 字节）：`code` / `msg` / `requestId` / `data`。
   `data` 下 22 块，键树（标量为省略，`(n)` 为数组长度）：
 
@@ -155,17 +161,16 @@ glm 已移出对外家族，本渠道只供 `deepseek-v4.1-flash`。隐藏集合
 
 | 字段 | 语义 | 形态 | 证据 |
 | --- | --- | --- | --- |
-| `input_modalities` | **能不能吃图**（含 `image` 即为真） | 字符串数组 | `[实测]` 随包快照（旧插件端点）下发 `["text","image"]` |
+| `input_modalities` | **能不能吃图**（含 `image` 即为真） | 字符串数组 | `[实测]` 快照形态的目录载荷（旧插件端点）下发 `["text","image"]` |
 | `supportsImages` | **能不能吃图** | 布尔 | `[实测]` `/v3/config`（62 条）与企业窄表（34 条）的 `models[]` **只给这个**（2026-10-20 实测字段全集：无 `input_modalities`、无 `supports_image_detail_original`） |
-| `supports_image_detail_original` | **支不支持原图细节**（与「能不能吃图」无关） | 布尔 | `[实测]` 随包快照下发 `false`，而同一行的 `input_modalities` 是 `["text","image"]` |
+| `supports_image_detail_original` | **支不支持原图细节**（与「能不能吃图」无关） | 布尔 | `[实测]` 快照形态载荷下发 `false`，而同一行的 `input_modalities` 是 `["text","image"]` |
 
-- **判据优先级**：数组形态 `input_modalities`（含 `image` 即为真）→ 布尔形态
-  `supportsImages` / `supports_image`；取不到 → 条目不填该字段，由汇聚层回落
-  `["text"]`（宁可少报）。实现见 `src/catalog.ts` 的 `supportsImageOf`。
-- **不要拿 `supports_image_detail_original` 当判据**：
-  同时下发 `input_modalities:["text","image"]` 与 `supports_image_detail_original:false`
-  的型号（随包快照的 `deepseek-v4.1-flash` 就是这样）会被报成纯文本 →
-  客户端不再给它发图片。
+- **判据优先级**：数组形态 `input_modalities` / `inputModalities`（含 `image` 即为真）→
+  布尔形态 `supportsImages` / `supportsImage` / `supports_image`；取不到 → 条目不填该
+  字段，由汇聚层回落 `["text"]`（宁可少报）。实现见 `src/catalog.ts` 的 `supportsImageOf`。
+- **`supports_image_detail_original` 不作判据**：它只表达「原图细节」。快照形态载荷里
+  的 `deepseek-v4.1-flash` 同时带 `input_modalities:["text","image"]` 与
+  `supports_image_detail_original:false`，拿后者当判据会把它报成纯文本。
 - `[参考]` 同一判据口径与各参考实现一致：go `internal/upstream/client.go:1156`、`:1187`
   （`SupportsImages bool \`json:"supportsImages"\``）、`internal/upstream/global_models.go:646`
   （`mi.SupportsImages, _ = obj["supportsImages"].(bool)`）。
@@ -516,100 +521,77 @@ Rewrite / 命中 11128 时降级为中性提示词重试），**不是**继续�
 
 ### 7.2 与国际版（`workbuddyai`）的关系
 
-`workbuddy`（国内版 CodeBuddy，域见本文件 §1 / §2.1）与 `workbuddyai`
-（国际版 WorkBuddy，`www.workbuddy.ai`）是**两条独立渠道**：
-账号、凭证落点与模型池各自独立，域是渠道身份的一部分。`--realm` 参数在两条渠道上都被忽略
-（保留仅为兼容共享层 CLI 的签名）。
+本渠道是**国内版** CodeBuddy（域见本文件 §1 / §2.1），不是国际版 WorkBuddy
+（`www.workbuddy.ai`，上游 id `workbuddyai`）。国际版的协议与差异不归本文件管，
+规格见 workbuddyai 协议存档（git 历史，渠道已移除）。
 
-两者的登录协议、上游约束、SSE 处理**完全一致**（代码有意重复），差别只有域名、
-模型目录与凭证落点 —— 规格见 workbuddyai 协议存档（git 历史，渠道已移除）。
-
-`cred.ts` / `upstream.ts` / `catalog.ts` / `billing.ts` 与国际版渠道高度相似，这是有意的：
-两个产品的端点、模型目录、账单口径都可能各自演进，抽象成共享模块会把「一个改了两边都变」
-变成默认行为。
+`--realm` 在本渠道被忽略 —— 它只是共享层 CLI 的签名参数。
 
 ### 7.3 存储
 
-统一存储根 `~/.modelmux/` 下按 cid 分层，本渠道全部落在 `~/.modelmux/workbuddy/`：
-`credentials.json`（0600）、`accounts.json` + `accounts/<key>.json`、`upstream.json`、
-`prefs.json`、`gateway.pid`，外加 `cache/`、`state/`、`debug/`。
+统一存储根 `~/.modelmux/`（可用 `MODELMUX_HOME` 覆盖）下按 cid 分层，本渠道全部落在
+`~/.modelmux/channels/workbuddy/`：`credentials.json`（0600）、`accounts.json` +
+`accounts/<key>.json`、`upstream.json`、`prefs.json`，外加 `cache/`、`state/`、
+`debug/`。目录缓存是 `cache/models.json`，用户目录模型表是 `models.json`。
 
-本渠道只读写 `~/.modelmux/workbuddy/`；国际版渠道已移除，两者数据不共享。
-详见 [`STORAGE-CONVENTION.md`](../../STORAGE-CONVENTION.md)。
+落点规则见 [`STORAGE-CONVENTION.md`](../../STORAGE-CONVENTION.md)；本渠道不自行拼路径，
+`<root>/channels/<cid>/` 由共享层 `channelDir()` 推导
+（`packages/core/gateway/src/runtime/paths.ts:90`）。
 
 `upstream.json` 里的 `deviceToken` 字段用于启用 `X-Device-Token`（§6.1）。
 
 ### 7.4 模型 id 与目录
 
-对外名 = 上游模型名（`/v3/config` 的 `agents[].models`，如 `deepseek-v4.1-flash`），不做短名映射。
-多渠道路由下客户端用 `<渠道>/<模型>` 池 id（如 `workbuddy/deepseek-v4.1-flash`）显式指定渠道，
-裸模型名一律 400。
+客户端只发注册表 `expose` 里的裸模型名，渠道由网关挑（见 [POOL-ARCHITECTURE.md](../../POOL-ARCHITECTURE.md) §2）；
+`workbuddy/<模型>` 这类带 cid 前缀的写法不是客户端形态。驱动上游请求的模型名取
+注册表 `channels.workbuddy`（目前都是纯 slug 字符串），上游目录里的写法（如
+`deepseek-v4.1-flash`）经 `catalog.resolveModel()` 映射；未识别的模型名原样透传。
 
-目录三档优先级：**远端缓存**（`<MODELMUX_HOME>/workbuddy/cache/models.json`）
-→ 随包快照（渠道根 `models.json`，可用 `WB_MODELS_FILE` 覆盖）→ 内置兜底；
-`mx model workbuddy --refresh` 强制重拉。未识别的模型名原样透传。
+目录取用顺序见 `src/catalog.ts` 的 `entries()` 与 `seedTable()`：
+
+1. **远端缓存**（`<root>/channels/workbuddy/cache/models.json`）非空时直接生效，不再读后面的候选；
+   `mx model workbuddy --refresh` 强制重拉并落盘（`src/catalog.ts:335`）。
+2. 缓存缺失时读**用户目录模型表** `channels/workbuddy/models.json`（`ensureChannelModels`）。
+3. 用户表也不存在时，按 `WB_MODELS_FILE` → `cwd/models.json` → 包内 `models.json` →
+   `bundledSnapshotPath()`（`dist/models/workbuddy.json`）取第一个含条目的候选浇种。
+
+本渠道没有随包快照文件，包根与 `dist/models/` 都没有本渠道数据，环境变量与 cwd/包内
+候选通常也落空，所以实际兜底来自远端目录缓存与注册表的 `channels.workbuddy` 声明；
+三者全空时目录为空表。`WB_MODELS_FILE` 仍是候选路径的第一位（`src/catalog.ts:105`）。
 
 图片能力（`/v1/models` 的 `input_modalities`）的字段判据见 §1.2。
 
 ### 7.5 模型窗口规格（`modelSpec()` 钩子）
 
-`catalog.modelSpec()` 钩子给池层提供**已知规格**（契约见
-[`CONTRACT-TS.md`](../../CONTRACT-TS.md) §5.3），落到 `GET /v1/models` 的
-`context_window` / `max_output_tokens`。取值优先级：**上游目录声明 > 渠道规格表 >
-兜底值**（200000 / 65536）。
+`/v1/models` 的 `context_window` / `max_output_tokens` 由统一注册表的 `contextWindow` /
+`maxOutput` 给出（`channels.workbuddy` 可用 `{slug, contextWindow}` 声明渠道级窗口，
+目前都是纯 slug 字符串；`packages/core/gateway/src/pool/pool-targets.ts:501` 的 `getPoolModelMeta()`）。
 
-- 本渠道上游目录**自带**这两个数（`/v3/config` 的 `maxInputTokens` /
-  `maxOutputTokens`，落盘成 `context_window` / `max_output`），所以正常情况下
-  `/v1/models` 显示的是**上游声明值**；规格表只在目录没声明（或目录缓存缺失）时兜底。
+`catalog.modelSpec()` 钩子（`src/catalog.ts:61`）按池 id 的规范模型名（`canonicalModelId`
+归一后）查 `specOf()`：数据是用户目录模型表 `channels/workbuddy/models.json`（`seedTable()`）
+里条目的 `context_window` / `max_output`；查不到返回 `undefined`。池层只从它的
+`multiplier` 字段取渠道倍率（`packages/core/gateway/src/pool/pool-targets.ts:544` 的 `channelMultiplierOf`）。
+
+- 上游 `/v3/config` 自带 `maxInputTokens` / `maxOutputTokens`，落盘为 cache 条目的
+  `context_window` / `max_output`；`mx model spec` 的渠道行展示的是注册表窗口与倍率，
+  不是上游目录里的原始数字。
 - 两个数不是一回事：`contextWindow` = 上下文（输入 + 输出），
   `maxOutputTokens` = **单次回复**上限。
-- 规格数据在渠道包根的 `models.json`（`catalog.specOf` 按**池 id 规范模型名**查，
-  `canonicalModelId` 归一后）；来源：**公开规格**（联网核实的唯一事实源）。
+- 本渠道的 `models.json` 只指用户目录模型表，条目是 `src/catalog.ts` 的 `ModelEntry`
+  （`id` / `exposed` / `context_window` / `max_output` / `multiplier`），不是公开规格表。
 
-| 规范模型名 | 上下文 | 单次回复上限 |
+#### 7.5.1 注册表里的 WorkBuddy 条目（节选）
+
+| 规范模型名 | 注册表上下文 | 注册表单次回复上限 |
 | --- | --- | --- |
-| `deepseek-v4.1-flash` | 1048576 | 393216 |
-| `deepseek-v4-flash` | 1048576 | 393216 |
-| `deepseek-v4-pro` | 1048576 | 393216 |
-| `glm-5.3` | 1048576 | 131072 |
-| `glm-5.3-flash` | 1048576 | 131072 |
-| `glm-5.2` | 1048576 | 131072 |
-| `glm-5.1` | 202752 | 131072 |
-| `glm-5.0` | 202752 | 131072 |
-| `glm-4.7` | 202752 | 131072 |
-| `glm-5v-turbo` | 202752 | 131072 |
-| `hy3` | 262144 | 官方无公开输出规格 |
-| `hy4-preview` | 1048576 | 官方无公开输出规格 |
-| `hy4-preview-x` | 1048576 | 官方无公开输出规格 |
-| `kimi-k2.5` | 262144 | 官方无公开输出规格 |
-| `kimi-k2.6` | 262144 | 32768 |
-| `kimi-k2.8-preview` | 1048576 | 官方无公开输出规格 |
-| `minimax-m3` | 1048576 | 131072 |
-| `minimax-m3.1-flash` | 1000000 | 524288 |
-| `mimo-v2.6-pro` | 1048576 | 131072 |
-| `step-5-preview` | 1048576 | 65536 |
-| `hunyuan-chat` | 262144 | 官方无公开输出规格 |
+| `deepseek-v4.1-flash` | 1000000 | 128000 |
+| `deepseek-v4-pro` | 800000 | 128000 |
+| `glm-5.3-flash` | 800000 | 32000 |
+| `glm-5.3` | 800000 | 64000 |
+| `hy4flash` | 960000 | 64000 |
+| `minimax-m4` | 500000 | 128000 |
 
-**目录写法与公开规格名不一致**（按上游展示名对应同一型号，值取公开规格表那一行）：
-`glm-5.0` = `glm-5`（展示名 GLM-5.0）、`hunyuan-chat` = `hunyuan-turbos`
-（展示名 Hunyuan-Turbos）、`hy4-preview-x` = `hy4-preview`（展示名 Hy4 preview，
-`-x` 是路由变体）。
-
-**留空**（不写规格，回落兜底值）：
-
-| 规范模型名 | 原因 |
-| --- | --- |
-| `auto` / `default` | 平台**档位别名**（按账号档位路由到不同底层模型），无单一规格 |
-| `hy3-x` | 官方无公开规格（无此仓库 / 无第三方登记） |
-| `space-bunny` | 目录条目，官方无公开规格 |
-| `kimi-k2.7` | 官方无公开规格（无此独立型号，公开规格表只有 `kimi-k2.7-code`） |
-| `kimi-k3.1` | 官方无公开规格（官方未发布；目录 id 是 `kimi-k3-1`，展示名 Kimi-K3） |
-| `glm-4.6` / `glm-4.6v` | 不在渠道规格表（`models.json`）内 |
-| `minimax-m2.5` | 不在渠道规格表内（该表只有 `minimax-m2.7`） |
-| `kimi-k2-thinking` | 思考变体，不在渠道规格表内 |
-| `deepseek-v3.2-volc` | 不在渠道规格表内 |
-| `hunyuan-2.0-thinking` | 不在渠道规格表内 |
-| `hunyuan-image-alpha` | 图片条目，不在渠道规格表内 |
+上表数值取自 `packages/core/gateway/models.json`；完整声明见该文件的 `channels.workbuddy`。
 
 ### 7.6 用量限额（429 / 6004）与冷却记账实测
 
@@ -628,12 +610,10 @@ Rewrite / 命中 11128 时降级为中性提示词重试），**不是**继续�
   真机实测证明连倍率 0 的 `deepseek-v4.1-flash` 也照吃 `6004`
   （workbuddyai 协议存档（git 历史，渠道已移除）「使用与实测」）。
 - **冷却截止用上游给的滚动重置时刻**（`quotaResetAt` 从 msg 文本解析，含 `UTC+8` 偏移换算），
-  不再回落次日本地 0 点。
-- **事故根因在共享层记账**：冷却期间 `http/chat/auth.ts` 把短路报成 `not_authenticated`，
-  而 `attempt.ts` 对该 kind 一律记连败 → 3 次即把账号打成 `error`，`fail_streak` 涨到 11；
-  `error` 短路不区分模型，免费模型一起锁死且无自动恢复路径。
-  已改为独立 `cooling` 类别、**不计连败**，回归用例见
-  `packages/core/gateway/tests/cooling-accounting.test.ts`。
+  认不出时回落次日本地 0 点（`http/chat/attempt.ts:741` 的 `quotaResetAt`）。
+- **冷却短路独立记账**：生效账号在冷却窗口内时 `http/chat/auth.ts` 返回独立的 `cooling`
+  类别、**不计连败**（`http/chat/auth.ts:73`），只挡付费模型；免费模型照常路由。
+  回归用例见 `packages/core/gateway/tests/cooling-accounting.test.ts`。
 - 恢复路径：等窗口刷新（`cooldown_until` 到期惰性恢复），或 `mx acct workbuddy use <key>`
   手动切号（会同时清掉 `cooldown` 与 `fail_streak`）。
 
@@ -659,11 +639,14 @@ Rewrite / 命中 11128 时降级为中性提示词重试），**不是**继续�
 
 ### 7.8 推荐模型
 
-| 模型（池 id） | 结论 | 等级 |
+| 模型（规范名） | 结论 | 等级 |
 | --- | --- | --- |
-| `workbuddy/hy3` | **倍率 0（免费）**，自动化测试首选；2026-10-19 与 2026-10-20 端到端实测都用它 | `[实测]` |
-| `workbuddy/deepseek-v4.1-flash` | 目录里的免费档之一（国际版同款） | `[实测]` |
+| `hy3` | **倍率 0（免费）**，自动化测试首选；2026-10-19 与 2026-10-20 端到端实测都用它 | `[实测]` |
+| `deepseek-v4.1-flash` | 目录里的免费档之一（国际版同款）；注册表默认开放，客户端用裸名请求 | `[实测]` |
 | 目录里倍率最高的几档 | 最高到 6.67 —— **禁用于自动化测试** | `[实测]` |
+
+表首列是规范模型名（客户端发裸名，渠道由网关挑）；`hy3` 不在统一注册表在册全集内，
+网关对外不可请求，保留该行只作为上游供给与倍率实测的旁证。
 
 ### 7.9 怎么测这个渠道
 

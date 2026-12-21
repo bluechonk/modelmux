@@ -254,8 +254,8 @@ Claude Desktop 直连网关时只会发 `claude-sonnet-4-5` / `claude-opus-4-5` 
 斜杠与点号都会被整组拒收；`labelOverride` 只改菜单显示名、**不进请求体**。
 三个角色名都映射到**当前 `expose` 的第一个模型**，入站解析（`resolveInboundModel`）读它。
 
-- 派生而非固定表：家族只有一个开放模型时与旧行为完全一致；放开多模型后按开放顺序取
-  第一个，不按槽位下标取 `models[n]`（后者会随 `/v1/models` 展示顺序漂移）。
+- 派生而非固定表：开放集合只有一个模型时三槽同落该模型；有多个时按开放顺序取第一个，
+  不按槽位下标取 `models[n]`（后者会随 `/v1/models` 展示顺序漂移）。
 - 角色名**不是**任意模型名的通配：`claude-opus-9-9`、`claude-sonnet-4-5-20260101` 仍返回 400，
   不引入「任何 `claude-*` 都放行」的口子。
 - 协议入站（`/v1/messages`、`/v1/responses`）**不得**把未开放名字静默改写成「有货的
@@ -318,7 +318,8 @@ Claude Desktop 直连网关时只会发 `claude-sonnet-4-5` / `claude-opus-4-5` 
 
 渠道 catalog 有两级目录来源：**远端目录**（`<cid>/cache/models.json`，拉取成功即落盘）
 与**随包快照**（渠道包根 `models.json`，未登录 / 上游拉不到时的兜底）。
-快照是**构建产物**，不随运行时存储根走。
+快照是**构建产物**，不随运行时存储根走。**当前只有 `codebuddycn` 带表**：没有快照的渠道
+首启没有用户表，靠统一注册表的 `channels.<cid>` 兜住候选（见 [MODEL-CATALOG.md](./MODEL-CATALOG.md) §5）。
 
 - **渠道自建**（`packages/core/channels/<cid>/dist/`）：快照在渠道包根，
   catalog 用 `join(import.meta.url, "..", "..", "models.json")` 命中。

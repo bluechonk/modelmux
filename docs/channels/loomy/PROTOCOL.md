@@ -11,10 +11,10 @@
 2. [认证](#2-认证) —— 登录路径、头清单（chat / attribution / 账号）、凭据、信封、签名算法
 3. [对话请求](#3-对话请求) —— 请求体、必需头、特殊约束
 4. [流式响应](#4-流式响应标准-openai-兼容)
-5. [模型目录](#5-模型目录) —— 拉取、响应字段、倍率在 name 里、兜底表、缓存
+5. [模型目录](#5-模型目录) —— 拉取、响应字段、倍率在 name 里、当前目录、缓存
 6. [额度查询](#6-额度查询) —— 两个积分池、余额、每日重置、新手任务
 7. [特殊机制](#7-特殊机制)
-8. [模型窗口规格](#8-模型窗口规格)
+8. [模型窗口规格](#8-模型窗口规格) —— 上游逐型号的窗口与输出上限
 9. [使用与实测](#9-使用与实测) —— 登录、推荐模型、延迟构成、限制、经济性、怎么测
 10. [参考实现](#10-参考实现)
 11. [已知边界](#11-已知边界)
@@ -28,7 +28,7 @@
 | 用途 | 方法 | 端点路径 | query / body | 认证 |
 |---|---|---|---|---|
 | 对话 | POST | `/api/v1/chat/completions` | **无 query**；`model` / `messages` / `stream` 全在 body（`stream` 恒 `true`） | `Authorization: Bearer <session>` + `token: <session>` |
-| 模型列表 | GET | `/api/v1/models` | **无 query** | `token: <session>` |
+| 模型列表 | GET | `/api/v1/models` | **无 query**；新格式是 `{object:"list", data:[...], reasoning_catalog_version}`（顶层无 `code`） | `token: <session>` |
 | 积分明细（只读） | GET | `/api/v1/points/records` | `pageNo` / `pageSize` **必须 camelCase**（上游只认 camelCase，snake_case 被静默忽略，`[参考]`）；`recordType` 与参考实现的 `record_type` 命名分歧 → **待真机确认** | `token` |
 | 每日额度初始化（写） | POST | `/api/v1/points/first-login` | body 固定 `{}` —— **无 body 参数**；参考实现可带 `inviteCode` + `deviceId`（成对出现），本渠道未启用 | `token` |
 | 新手任务列表 | GET | `/api/v1/onboarding/tasks` | **无 query** | `token` |
@@ -51,7 +51,7 @@
 ### 1.3 业务成功与错误码
 
 常量定义见 `packages/core/channels/loomy/src/upstream.ts` 的 `OK_CODE` / `AUTH_ERROR_CODE` /
-`BAD_REQUEST_CODE`。
+`BAD_REQUEST_CODE`（`AUTH_ERROR_CODE` 是模块私有常量，不对渠道外导出）。
 
 ```
 OK_CODE          = '000000'   业务成功
@@ -59,8 +59,10 @@ AUTH_ERROR_CODE  = '100002'   登录失效 —— 收到它不得重试
 BAD_REQUEST_CODE = '100001'   参数错误（如未知 task key）
 ```
 
-**Loomy 的业务失败恒返回 HTTP 200**，成败只能读 body 的 `code`。
+**Loomy 的业务失败以 HTTP 200 返回业务码**，带 `code` 的响应成败只能读 `code`。
 只看状态码会把「登录已失效」误判成成功。
+
+**`GET /api/v1/models` 例外**：新格式没有业务信封，HTTP 200 即有效，不判 `code`。
 
 响应信封：`{ code, desc | message, data }`（`desc` 优先于 `message`）。
 
@@ -353,7 +355,7 @@ token: <session>
 - 故 `buildChatHeaders` 读网关传入的已序列化请求体，命中 `image_url` 分片时发 `kb.vision`
   （判定函数 `hasImagePart`）；`kb.vision` 也是官方客户端为带图请求选取的路由，
   计费归属与之一致
-- 兜底表不声明图片能力（宁可少报）
+- 离线兜底条目不声明图片能力（宁可少报）
 
 ---
 
@@ -370,9 +372,26 @@ token: <session>
 
 ## 5. 模型目录
 
-**对外暴露范围**：随包 `models.json` 给 `GLM-5.3-Flash` 标了 `hidden` —— 网关里
-`glm-5.3-flash` 已移出对外家族，本渠道不进它的候选；`exposedIds()` 连同指向隐藏条目的
-别名一并撤下。隐藏集合由共享层 `hiddenModelIds()` 并集读用户表与随包快照（读不到即抛错）。
+**对外模型面**由统一模型注册表决定：随包表 `packages/core/gateway/models.json` 是在册全集，
+顶层 `expose` 决定对外开放哪些模型，默认只开放 `deepseek-v4.1-flash`。归属文档是
+[MODEL-CATALOG.md](../../MODEL-CATALOG.md) 与 [POOL-ARCHITECTURE.md](../../POOL-ARCHITECTURE.md) §2。
+
+**本渠道在注册表里的声明**（在册全集 23 条的 `channels` 段；用户文件 `~/.modelmux/models.json`
+按条目覆盖规格）：`deepseek-v4.1-flash` → `deepseek-v4.1-flash-1214`、`glm-5.3-flash` →
+`GLM-5.3-Flash`（带渠道级窗口 1048576）、`hy4flash` → `Hy4-Flash`、`qwen3.8-flash` →
+`qwen3.8-flash`。`channels` 段只声明上游 id（可带渠道级窗口），不是本渠道的模型清单——
+清单的实时来源是上游目录；对外的 `contextWindow` / `maxOutput` 由注册表的模型级条目给。
+
+**上游 id 以注册表声明为兜底**：请求下发时优先问 `catalog.resolveModel()`，目录不认时回落
+注册表，且回落值必须仍在当前目录里（`packages/core/gateway/src/pool/model-pool.ts:19`）。
+2026-12-18 刷新目录时，`deepseek-v4.1-flash` 的上游 id 是 `deepseek-v4.1-flash-1214`；
+旧名 `DeepSeek-V4.1-Flash` 会被上游当作另一个请求的模型回包（HTTP 200，响应 `model` 为
+`spark-x2.6`，见 PR #480）。
+
+**渠道隐藏标记**：`hiddenModelIds()` 并集读用户表 `<root>/channels/<cid>/models.json` 与随包快照
+（`packages/core/gateway/src/runtime/channel-models.ts:113-124`），随包快照缺失时按空集处理。
+本渠道没有随包快照，`catalog.exposedIds()` 只撤下带 `hidden` 标记的条目（含指向它的别名）。
+它与统一注册表的 `expose` 是两套标记，对外开放与否以注册表的 `expose` 为准。
 
 ### 5.1 拉取
 
@@ -384,6 +403,9 @@ token: <session>
 
 **必须用 `token` 头**（业务端点），不是 Bearer —— 带错会得到 `100002 缺少 token`，
 表现为「模型列表永远停在兜底表」。超时 30_000 ms。
+
+HTTP 200 且 `data` 是数组（顶层无 `code`）即有效；`{code:"000000", data:{models:[...]}}`
+老格式仍解析（`parseModelsResponse`）。`/models` 不走 `businessCall` 的业务码判定。
 
 ### 5.2 响应字段名
 
@@ -398,6 +420,7 @@ token: <session>
 | `reasoning_efforts` | 档位数组（去重、丢弃非法项） |
 | `default_reasoning_effort` | 远端声明的默认档位 |
 | `reasoning_catalog_version` | catalog 版本哈希 |
+| `max_output_tokens` | 单次输出上限（2026-10-23 实测：`spark-x2.6` 131072、`MiniMax-M3` 512000、`DeepSeek-V4.1-Flash` 384000） |
 
 ### 5.3 倍率在 `name` 字符串里
 
@@ -416,45 +439,31 @@ GLM 5.3 Flash(x0.8)       ← 括号紧贴
 
 只认**末尾**的倍率（中间的括号属于模型名本身）。
 本函数**幂等**（单测锁死）。 主体为空（畸形数据）时原样保留。
-最终展示名：`{name} · {rate}`（无倍率时不追加分隔符）。
-倍率必须拼进 `name`（**不是** `description`）。
 
-### 5.4 兜底模型表（9 条，数据不是代码）
+展示名由 `displayName` 归一成 `{name} · {rate}`（无倍率时不追加分隔符）；倍率进展示名，不进 `description`。
 
-读取实现见 `packages/core/channels/loomy/src/catalog.ts:67-76` 的 `seedTable()`：
-清单落在**随包快照**（构建产物 `packages/cli/dist/models/loomy.json`，首启浇种到
-`<root>/channels/loomy/models.json`），代码只读与归一化，没有内联表。
+### 5.4 当前目录（2026-12-18 刷新实测）
 
-内容来源：2026-10-19 实测 `GET /api/v1/models`，取 `type === 'chat'` 的 9 条
-（含 `DeepSeek-V4.1-Flash`）。
+上游 `/api/v1/models` 共 **9 条**：`deepseek-v4.1-flash-1214`、`spark-x2.6`、`Hy4-Flash`、
+`GLM-5.3-Flash`、`qwen3.8-flash`、`seedance-2-0` / `seedance-2-0-fast` / `seedance-2-5`、`auto`。
 
-| id | name | contextWindow |
-|---|---|---|
-| `DeepSeek-V4.1-Flash` | DeepSeek V4.1 Flash · x2.0 | 1_048_576 |
-| `deepseek-v4-flash-0731` | DeepSeek V4 Flash 0731 · x3.0 | 1_048_576 |
-| `MiniMax-M3` | MiniMax M3 · x4.0 | 1_048_576 |
-| `Kimi-k2.6` | Kimi k2.6 · x6.5 | 262_144 |
-| `qwen-3.8-max` | Qwen 3.8 Max · x12.0 | 1_000_000 |
-| `GLM-5.3-Flash` | GLM 5.3 Flash · x0.8 | 1_048_576 |
-| `qwen3.8-flash` | qwen 3.8 flash · x0.8 | 1_000_000 |
-| `spark-x` | Spark-X2.5 · x0.0 | 1_048_576 |
-| `mimo-v2.5` | MiMo V2.5 · x3.3 | 1_048_576 |
+- `deepseek-v4.1-flash-1214` 是注册表值 `deepseek-v4.1-flash` 的 Loomy 上游 id（§5 开头）
+- `spark-x2.6`、`Hy4-Flash`、`GLM-5.3-Flash`、`qwen3.8-flash` 是 `type === 'chat'` 的型号
+- `spark-x`、`mimo-v2.5`、`qwen-3.8-max`、`DeepSeek-V4.1-Flash` 不在这次目录里
 
-全部 9 条的 `efforts` 都是 `['none','low','medium','high','xhigh']`，兜底 `defaultEffort = 'high'`。
+上游目录只保留 `type === 'chat'`（`src/catalog.ts` 的 `parseRemoteModels`）；`auto` 这类条目是否属于 chat 分类由上游的 `type` 声明决定。
+型号的上下文窗口、输出上限与档位见 §8。
 
-`spark-x` 是**已知分歧**：远端声明 1048576，而 **Loomy 客户端**用本地表
-`MODEL_CONTEXT_OVERRIDES = { 'spark-x': 262144 }` 强制降到 262144
-—— 该符号是**客户端**的，**本仓没有** `[参考]`。
-本表**先采信远端**；若实测长上下文被拒，改为 262144。
-倍率以**远端为准**，本表只作离线兜底。
+2026-12-18 的目录是当前实测记录；后续刷新以 `GET /api/v1/models` 的响应为准。
 
-### 5.5 缓存策略
+### 5.5 缓存与离线兜底
 
 实现见 `packages/core/channels/loomy/src/catalog.ts:266-296`（刷新）与 `:322-333`（触发）。
 
-原实现是 `this.remoteModels = fallback; return fallback` —— 把兜底表当成「已加载」记下，
-于是一次瞬时失败会让该 provider **整个进程生命周期**都只剩兜底模型。
-改为：**只缓存真实远端目录**，兜底表每次现算，并用冷却闸门挡住「每模型重试一次」的放大。
+清单来源是远端目录缓存 `<root>/channels/loomy/cache/models.json`（`fetched_at` 记录拉取时刻）。只缓存真实远端目录（成功结果 5 分钟、失败/空结果 30 秒冷却），兜底条目每次现算；失败/空结果保留上一次快照。
+
+**回退来源**：本渠道包没有随包 `models.json`，构建产物 `dist/models/` 下也没有 `loomy.json`。新装未拉到时 cache 不存在；离线兜底读 `<root>/channels/loomy/models.json`（用户表）；它由 `ensureChannelModels` 从本渠道包根 / bundle 随包快照浇种，两处都不存在时按空表处理。旧安装残留的用户表仍会被读到（本机旧表的 `fetched_at` 是 2026-11-02，`source: seed`）。
+统一注册表的 `channels.loomy` 声明是模型池层的候选兜底（[MODEL-CATALOG.md](../../MODEL-CATALOG.md) §5），不是本渠道目录的离线回退。
 
 ---
 
@@ -589,9 +598,9 @@ POST /api/v1/onboarding/tasks/complete   body { key } → { alreadyCompleted, ba
 ## 8. 模型窗口规格
 
 上游 `/api/v1/models` **逐型号下发** `context_length` 与 `max_output_tokens`（[实测] 2026-10-23）——
-渠道两个都读上游；上游没给的字段才回落 `models.json` 的规格表。
+渠道两个都读上游；上游没给的字段才回落 `<root>/channels/loomy/models.json` 的规格行（无规格行时 `contextWindow` 记 0、不写输出上限）。
 
-| 型号 | 上游上下文 | 上游最大输出 |
+| 型号（2026-10-23 目录） | 上游上下文 | 上游最大输出 |
 |---|---|---|
 | `spark-x2.6` | 1048576 | 131072 |
 | `spark-x` | 1048576 | 65536 |
@@ -601,24 +610,22 @@ POST /api/v1/onboarding/tasks/complete   body { key } → { alreadyCompleted, ba
 | `kimi-k2.6` | 262144 | 65536 |
 | `qwen-3.8-max` / `qwen3.8-flash` | 1000000 | 65536 / 131072 |
 
+表中 `deepseek-v4.1-flash`、`spark-x` 等旧名会被后续目录改写：2026-12-18 目录里该型号是 `deepseek-v4.1-flash-1214`（见 §5.4）。
+
 思考强度：上游 `reasoning_efforts` = `[none,low,medium,high,xhigh]`（远端 `default_reasoning_effort=low`，
 渠道**刻意不采信**，见 `src/catalog.ts`）。
 
 **已知分歧**：`spark-x` 的**上下文**上游声明 1048576，而讯飞官方规格是 262144 ——
-**以上游为准**（这条渠道实际能吃多少以它自己为准），分歧记在本文 §5.4 与
-`packages/core/channels/loomy/src/catalog.ts`。
+**以上游为准**（这条渠道实际能吃多少以它自己为准）。分歧是 2026-10-23 对 `spark-x` 的观察，该型号不在 §5.4 的当前目录里。
 
 **deepseek-v4.1-flash 缓存命中率**：usage 带 `prompt_tokens_details.cached_tokens`
 （形态② OpenAI），14 天全量加权命中率实测 **98.4%**（13224/13674 条带缓存字段）；
-窗口与输出上限见表（上游 `context_length` 1048576 / `max_output_tokens` 384000）。
+窗口与输出上限见表（2026-10-23 上游 `context_length` 1048576 / `max_output_tokens` 384000）。
 口径与公式见 [CACHE-HIT-RATE.md](../../CACHE-HIT-RATE.md) §5.1 / §6。
 
 **glm-5.3-flash 供给实测（2026-11-14）**：上游 `GLM-5.3-Flash`——`context_length`
 1048576 / `max_output_tokens` 131072 / 倍率 x0.8；缓存形态与 deepseek 同渠道口径
 （`prompt_tokens_details.cached_tokens`，见 §5.1 表）。
-
-数值与来源见 `packages/core/channels/loomy/models.json` 的 `maxOutput`（公开规格）；
-全局规格与渠道表的关系见 [MODEL-SPECS.md](../../MODEL-SPECS.md) §4。
 
 ---
 
@@ -646,6 +653,8 @@ mx login loomy
 
 ### 9.2 推荐模型
 
+下表是当时的实测记录（倍率见 §9.5）；当前目录见 §5.4，型号是否开放由注册表 `expose` 决定。
+
 | 模型（池 id） | 结论 | 等级 |
 | --- | --- | --- |
 | `loomy/spark-x` | **倍率 0（免费）** —— chat 首选；注意它是**思考型**模型，冷启动首字慢（见下） | `[实测]` |
@@ -670,11 +679,13 @@ spark-x 适合不在乎延迟的批量任务。
 另注：`max_tokens` 太小时（如 64）正文可能为空 —— 思考 token 把预算吃光了，
 `finish_reason` 会是 `length`，属正常行为不是缺陷。
 
+当前目录的免费档是 `loomy/spark-x2.6`（缓存命中率口径见 [CACHE-HIT-RATE.md](../../CACHE-HIT-RATE.md) §5.1）；`deepseek-v4.1-flash-1214` 是注册表里 `deepseek-v4.1-flash` 的 Loomy 上游 id。
+
 ### 9.4 已知限制
 
 - **池内账号少**：账号被判 `error` 后**没有备选可切** —— 网关日志记
-  `all pool candidates failed (loomy/spark-x, tried loomy)`，直接回 503 `not_authenticated`。
-  此时需要重新 `mx login loomy` 收码入池才能恢复。
+  `all pool candidates failed (loomy/spark-x, tried loomy)`，回 503 `not_authenticated`（当时池内只有一个账号）。
+  恢复靠重新 `mx login loomy` 收码入池，或补第二个账号。
 - **session 14 天到期**：无 refresh 端点，到期只能重新收码登录。
 
 ### 9.5 积分经济性（倍率会烧每日池）
@@ -694,16 +705,18 @@ UTC+8 时即北京 0 点。改本机时区会改变这个时刻，而上游窗�
 | `loomy/deepseek-v4.1-flash` | **2** | 约 2500 单位 |
 | `loomy/qwen-3.8-max` | **12** | 约 417 单位（**禁用于测试**） |
 
+倍率是 2026-10-22 实测值；当前目录见 §5.4，模型是否开放由注册表 `expose` 决定（§5 开头）。
+
 **交互式客户端（DSH）默认上下文很大**（带工具时可达 3.9 万 prompt token），
 倍率 2 的模型几轮就能烧掉几千分 —— 2026-10-22 实测当天 `dailyConsumed=4022`（就是 DSH
-跑 `deepseek-v4.1-flash` 烧的）。**要免费就把交互式会话切到 `loomy/spark-x`。**
+跑 `deepseek-v4.1-flash` 烧的）。**要免费就把交互式会话切到当前免费档（`spark-x2.6`，见 §9.2）。**
 
 ### 9.6 环境变量
 
 | 变量 | 作用 |
 | --- | --- |
 | `LOOMY_ACCOUNT_BASE_URL` | 覆盖**账号域**基址（镜像 / 测试），未设用 `https://account.xfinfr.com`；业务域（`loomyad.xunfei.cn`）无覆盖入口 |
-| `LOOMY_MODELS_FILE` | 模型表文件注入：作为候选路径的第一位（缺失再回落 cwd / 包内 / 随包快照，见 §5.4） |
+| `LOOMY_MODELS_FILE` | 模型表文件注入：作为候选路径的第一位（缺失再回落 cwd / 包内 / 随包快照，见 §5.5） |
 
 ### 9.7 怎么测这个渠道
 

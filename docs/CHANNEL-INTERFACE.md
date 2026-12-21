@@ -170,9 +170,7 @@ Web 控制台的用户提交经 `submitPastedCallback` → `takePastedCallback`
 **`chatUrlForModel(upstreamModel, cfg)`**
 
 - **时机**：建连前决定对话端点。
-- **契约**：按**上游模型名**返回端点。适用于「每个模型走不同网关主机」的上游
-  （AStudio 实测：云端模型配置里每行各带一个 `base_url`，主体是
-  `maas-api.cn-huabei-1.xf-yun.com/v2`，但 `spark-x` 走 `spark-api-open.xf-yun.com/agent/v1`）——
+- **契约**：按**上游模型名**返回端点。适用于「每个模型走不同网关主机」的上游 ——
   硬编码一个 host 会对部分模型 404（`API endpoint not found`）。
 - **入参**：已经过 `catalog.resolveModel()` 的上游模型名。
 - **缺省**：退回 `chatUrl()`。
@@ -345,8 +343,9 @@ Web 控制台的用户提交经 `submitPastedCallback` → `takePastedCallback`
 2. **远端目录**（`upstream.fetchModels()`）—— **只在本地没有缓存时才拉**（首次使用），
    拉到后**必须立刻写一次缓存**，否则下一个进程拿不到它。
 3. **用户目录模型表** `<root>/channels/<cid>/models.json` —— 渠道自己的模型数据（清单 + 规格），
-   首启由**随包种子**（渠道包根 `models.json`，bundle 后落在 `dist/models/<cid>.json`）浇种一次，
-   之后以用户文件为准（可手改，也可由 `refresh()` 覆写）。读写走共享层
+   首启若**有**随包种子（渠道包根 `models.json`，bundle 后落在 `dist/models/<cid>.json`）则浇种一次，
+   之后以用户文件为准（可手改，也可由 `refresh()` 覆写）。**当前只有 `codebuddycn` 随包带表**，
+   其余渠道首启没有用户表，直到第一次 `mx model <cid>` 拉到远端目录落盘。读写走共享层
    `readChannelModels()` / `writeChannelModels()` / `ensureChannelModels()`。
 4. **gateway 兜底**：表里没写的字段（窗口 / 输出 / 模态 / 档位）由
    `pool/pool-targets.ts` 的 `DEFAULT_META` 统一回落一次 —— **渠道不再自带兜底数字**。
@@ -361,8 +360,9 @@ Web 控制台的用户提交经 `submitPastedCallback` → `takePastedCallback`
 
 1. **怎么取** —— 读缓存 / 拉远端 / 浇种用户表 / 按 cid 解析落点；
 2. **怎么归一化** —— 字段清洗、去重、过滤非对话模型、`hidden` 过滤
-   （隐藏集合由共享层 `hiddenModelIds()` 从用户表与随包快照**并集**收集，
-   随包快照读不到即抛错；各渠道 `exposedIds()` 只做过滤）；
+   （隐藏集合由共享层 `hiddenModelIds()` 从用户表与随包快照**并集**收集，两处都读不到时
+   返回**空集**而非抛错 —— 全新安装没有渠道快照，抛错会让 `exposedIds()` 整条失败；
+   各渠道 `exposedIds()` 只做过滤）；
 3. **id ↔ upstreamId 映射** —— 别名表（`LEGACY_ALIASES` / `POOL_KEY_MAP` 等）留在代码。
 
 判据是机械可查的：`catalog.ts` 里出现模型名或四位以上的规格数字即违规。
@@ -435,7 +435,6 @@ modelSpec?(modelId: string): {
   走这条通道的档位来源标 `spec`，与上游运行时声明的 `upstream` 区分开。
 - **`multiplier` 只填实测值**：云端/上游没给的就是未知 ——
   省略该字段，不要让池层填占位数字（客户端会按它算钱）。
-  实测案例见 [MODEL-SPECS.md](./MODEL-SPECS.md) §3（AStudio：7 个模型里只有 2 个有实测倍率）。
   **倍率不走「跨渠道兜底」那一层**：倍率是渠道自己的计费口径，
   拿兄弟渠道的值去填等于编造（窗口/输出/档位可以，倍率不行）。
 - **取值优先级：本渠道上游目录 > 本渠道声明（本钩子）> 跨渠道兜底 > 占位值**：

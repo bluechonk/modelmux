@@ -270,6 +270,14 @@ translator 用 `idleCutoffAfterContentMs()` 声明阈值（默认 10 秒，可�
 
 ## 8. 上下文档位与思考强度
 
+模型面归属：本渠道在统一注册表里声明 11 个上游条目，全部在册；默认只开放
+`deepseek-v4.1-flash`，其余在册未开放，用户在 设置 → 模型 或
+`mx model expose|unexpose <模型名>` 自行打开（机制见
+[MODEL-CATALOG.md](../../MODEL-CATALOG.md) §2）。本渠道的 `deepseek-v4.1-flash` 在注册表里
+是对象形态 `{slug: "deepseek-v4.1-flash", contextWindow: 600000}` —— 渠道级窗口
+（选路时输入估算超过它的请求跳过该渠道，`packages/core/gateway/src/pool/model-registry.ts:408`
+的 `channelContextWindowOf()`），与下文的请求档位参数是两回事。
+
 - 上下文档位不是 URL query，而是 **body 字段**
   `requestContext.modelParams.declarativeParams.context`（字符串档位）。
 - **上游逐型号声明档位**：`/model-types` 的 `parameterDefinitions[id=context].values`
@@ -300,20 +308,13 @@ translator 用 `idleCutoffAfterContentMs()` 声明阈值（默认 10 秒，可�
 
 ### 8.2 最大输出 token
 
-上游目录**不下发输出上限**，网关 `/v1/models` 只能给兜底值 65536 —— 客户端按兜底值猜会与
-真实上限有出入。本渠道按**公开规格**补齐：
+上游目录**不下发输出上限**；`/v1/models` 的 `max_output_tokens` 由统一注册表的 `maxOutput`
+给出（在册与开放范围见本节开头）。本渠道 `catalog.modelSpec()` 的最大输出查的是用户目录
+模型表 `channels/catpaw/models.json` 条目的 `maxOutput`（`maxOutputOf`）——本渠道没有随包
+规格表，该值只作诊断，不参与 `/v1/models`。
 
-| 模型 | 最大输出 |
-| --- | --- |
-| `deepseek-v4-flash` / `deepseek-v4-pro` / `deepseek-v4.1-flash` | 393216 |
-| `glm-5.3` / `glm-5.3-flash` / `glm-5.3-flashx` | 131072 |
-| `kimi-k3` | 1048576（官方上限；默认 131072） |
-| `longcat-2.0` | 262144 |
-| `minimax-m3` | 131072 |
-
-数值与来源见 [MODEL-SPECS.md](../../MODEL-SPECS.md)（唯一事实源），渠道表在
-`models.json` 的 `maxOutput`。公开规格是**模型上限**，上游可能更严（超限回 400）——
-客户端应能降档重试。
+注册表值是**对外报值**，上游可能更严（超限回 400）—— 客户端应能降档重试。具体数值以
+`packages/core/gateway/models.json` 为准。
 
 ## 9. 图片能力
 
@@ -387,11 +388,15 @@ translator 用 `idleCutoffAfterContentMs()` 声明阈值（默认 10 秒，可�
 
 ### 推荐模型
 
-| 模型 | 结论 |
+| 模型（规范名） | 结论 |
 | --- | --- |
-| `catpaw/deepseek-v4.1-flash` | 真机验证全绿 —— 普通/流式、单工具、并行工具、tool 结果回灌、非流式聚合、system 数组、developer 角色均通过 |
-| `catpaw/longcat-2.0`、`catpaw/glm-5.3-flash` | API 层可跑通；端到端测试全过（见下）。`glm-5.3-flash` 在随包 `models.json` 已标 `hidden`（glm 已移出对外家族），不再作为对外候选 |
-| `catpaw/deepseek-v4-flash`、`catpaw/deepseek-v4-pro` | 目录中可用，未做完整工具矩阵 |
+| `deepseek-v4.1-flash` | 真机验证全绿 —— 普通/流式、单工具、并行工具、tool 结果回灌、非流式聚合、system 数组、developer 角色均通过（2026-11 实测） |
+| `glm-5.3-flash` | API 层可跑通、端到端测试全过（2026-11 实测）；在册未开放，`mx model expose glm-5.3-flash` 或设置页打开后可用 |
+| `longcat-2.0` | API 层可跑通、端到端测试全过（2026-11 实测）；不在注册表在册全集内，网关对外不可请求 |
+| `deepseek-v4-pro` | 目录中可用，未做完整工具矩阵；在册未开放，可自行打开 |
+
+客户端的模型以注册表 `expose` 为准（默认只有 `deepseek-v4.1-flash`），`catpaw/<模型>`
+这类带 cid 前缀的写法不是客户端形态；`glm-5.3-flash` 没有 `hidden` 标记，可开放。
 
 ### 环境变量
 
