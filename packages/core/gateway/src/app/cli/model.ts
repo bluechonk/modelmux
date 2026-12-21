@@ -121,9 +121,9 @@ function originNote(origin: CatalogOrigin): string {
 }
 
 /**
- * `model <cid>`：该渠道能供给哪些**对外模型**（家族表里的裸模型名）。
+ * `model <cid>`：该渠道能供给哪些**在册模型**（注册表里的裸模型名，含未开放的）。
  *
- * 渠道目录里的家族外条目不计入对外清单（可能几十条，全列是噪音）。
+ * 渠道目录里没被注册表收录的条目不计入（可能几十条，全列是噪音）。
  */
 
 export async function listLocalModels(
@@ -155,7 +155,8 @@ export async function listLocalModels(
   if (catalogIds.length === 0) {
     catalogIds = exposedIdsForChannel(cid).map(([model]) => model);
   }
-  // 只列对外家族：网关对外只提供这几个，渠道目录里的其余条目不属于对外模型池
+  // 只列在册模型：渠道目录里的其余条目没被注册表收录，不属于对外模型池
+  // （在册 ≠ 已开放 —— 是否放行由注册表 `expose` 决定）
   const family = catalogIds.filter((id) => isPoolModel(id));
   // 渠道内先按规范名去重：同一渠道的不同原始写法收敛为同一个对外模型名
   const contributed = [...new Map(family.map((id) => [canonicalModelId(id), id])).values()];

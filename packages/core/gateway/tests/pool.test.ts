@@ -1,9 +1,9 @@
 /**
  * 公共模型池：**端到端**（真起 HTTP 网关 + 假上游）。
  *
- * 覆盖对外形态（`/v1/models` 只返回 **deepseek 家族**里「有渠道供给」的裸模型名）
+ * 覆盖对外形态（`/v1/models` 只返回在册全集里由 `expose` 开放、且「有渠道供给」的裸模型名）
  * 与跨渠道选路（客户端只说模型名，网关按**账号池剩余额度**降序挑渠道；
- * 前一家全耗尽/失败则顺延下一家；非家族模型一律 400 `unknown_model`）。
+ * 前一家全耗尽/失败则顺延下一家；在册未开放、不在册或没有候选渠道一律 400 `unknown_model`）。
  * 细粒度匹配/别名用例见 `pool-routing.test.ts`，这里只走真实请求路径。
  * 全程离线：假上游是本机 http server，存储根指向 `mkdtemp`。
  */
@@ -183,8 +183,8 @@ function chat(gw: gateway.RunningGateway, model: string) {
 
 // ── 1. 对外形态与跨渠道选路 ──────────────────────────────────────────────────
 
-describe("1. /v1/models 只暴露对外家族；请求用裸模型名", () => {
-  let alphaUp: FakeUpstream; // 提供 GLM-5.3-Flash（已移出家族：验证家族外不进对外池）
+describe("1. /v1/models 只列开放的裸模型名；请求用裸模型名", () => {
+  let alphaUp: FakeUpstream; // 提供 GLM-5.3-Flash（在册未开放：验证未开放模型不进对外池）
   let betaUp: FakeUpstream; // 提供 deepseek-v4.1-flash（raccoon 式连字符写法）
   let gw: gateway.RunningGateway;
 
@@ -196,7 +196,7 @@ describe("1. /v1/models 只暴露对外家族；请求用裸模型名", () => {
     setChannel(
       makeChannel("alpha", alphaUp.url, [
         ["glm-5.3-flash", "GLM-5.3-Flash"],
-        ["DeepSeek-V4-Flash", "DeepSeek-V4-Flash-Official"], // 已移出家族：不进对外池
+        ["DeepSeek-V4-Flash", "DeepSeek-V4-Flash-Official"], // 不在册：不进对外池
       ]),
     );
     setChannel(
@@ -215,19 +215,19 @@ describe("1. /v1/models 只暴露对外家族；请求用裸模型名", () => {
     clearChannels();
   });
 
-  it("/v1/models 只列对外家族（家族外模型不出现在对外池）", async () => {
+  it("/v1/models 只列开放的模型（未开放与不在册的模型不出现在对外池）", async () => {
     const resp = await fetch(`http://${gw.addr}/v1/models`);
     assert.equal(resp.status, 200);
     const payload = (await resp.json()) as { data: Array<{ id: string; owned_by: string }> };
     const ids = payload.data.map((m) => m.id).sort();
-    // alpha 的 GLM-5.3-Flash 已在家族外：对外池只列 beta 的 deepseek-v4.1-flash
+    // alpha 的 GLM-5.3-Flash 在册但默认未开放：对外池只列 beta 的 deepseek-v4.1-flash
     assert.deepEqual(ids, ["deepseek-v4.1-flash"]);
     const ownerOf = (id: string): string =>
       payload.data.find((m) => m.id === id)!.owned_by;
     assert.equal(ownerOf("deepseek-v4.1-flash"), "deepseek");
   });
 
-  it("请求已移出家族的 glm → 400（目录里仍暴露也不进池）", async () => {
+  it("请求在册未开放的 glm → 400（渠道目录还在供给也不放行）", async () => {
     alphaUp.captured.length = 0;
     betaUp.captured.length = 0;
     const { status } = await chat(gw, "glm-5.3-flash");
@@ -236,14 +236,14 @@ describe("1. /v1/models 只暴露对外家族；请求用裸模型名", () => {
     assert.equal(betaUp.captured.length, 0);
   });
 
-  it("大小写不敏感失效：GLM-5.3-Flash 同样 400（已移出家族）", async () => {
+  it("大小写不敏感失效：GLM-5.3-Flash 同样 400（在册未开放）", async () => {
     alphaUp.captured.length = 0;
     const { status } = await chat(gw, "GLM-5.3-Flash");
     assert.equal(status, 400);
     assert.equal(alphaUp.captured.length, 0);
   });
 
-  it("两个家族型号不串号：deepseek-v4.1-flash → beta", async () => {
+  it("在册的两个型号不串号：deepseek-v4.1-flash → beta", async () => {
     alphaUp.captured.length = 0;
     betaUp.captured.length = 0;
     const { status } = await chat(gw, "deepseek-v4.1-flash");
@@ -261,13 +261,13 @@ describe("1. /v1/models 只暴露对外家族；请求用裸模型名", () => {
     assert.equal(alphaUp.captured.length, 0);
   });
 
-  it("已移出家族的档位名 → 400 unknown_model（qwen3.8-flash）", async () => {
+  it("在册未开放的档位名 → 400 unknown_model（qwen3.8-flash）", async () => {
     const { status, text } = await chat(gw, "qwen3.8-flash");
     assert.equal(status, 400);
     assert.equal((JSON.parse(text) as { error: { code: string } }).error.code, "unknown_model");
   });
 
-  it("已移出家族的下位型号 → 400 unknown_model（大小写 / 尾饰写法都算）", async () => {
+  it("在册未开放与不在册的下位型号 → 400 unknown_model（大小写 / 尾饰写法都算）", async () => {
     for (const model of [
       "deepseek-v4-flash",
       "deepseek-v4-pro",
@@ -447,13 +447,14 @@ describe("4. 单渠道模式也走同一个池", () => {
     assert.equal(status, 200);
   });
 
-  it("已移出家族的模型 → 400 unknown_model", async () => {
-    // kimi-k3.1-pro 2026-12 按产品决定移出家族，与从未进过家族的 glm 同一条 400 路径
+  it("在册未开放的模型 → 400 unknown_model", async () => {
+    // kimi-k3.1-pro 在册但未开放，deepseek-v4-pro 同样在册未开放（本用例没登记其候选渠道），
+    // 与不在册的 glm 同一条 400 路径
     const { status } = await chat(gw, "kimi-k3.1-pro");
     assert.equal(status, 400);
   });
 
-  it("非家族模型 → 400 unknown_model", async () => {
+  it("在册未开放的模型 → 400 unknown_model", async () => {
     const { status } = await chat(gw, "glm-5.3-flash");
     assert.equal(status, 400);
   });

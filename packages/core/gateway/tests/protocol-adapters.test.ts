@@ -639,14 +639,14 @@ describe("inbound model resolution", () => {
       assert.equal(resolveInboundModel(`${roleId}[1m]`).target, model);
       assert.equal(resolveInboundModel(roleId.toUpperCase()).target, model, "大小写不敏感");
     }
-    // 角色名不是家族名，但也不该被当成「随便什么 claude-* 都放行」
+    // 角色名不在册，但也不该被当成「随便什么 claude-* 都放行」
     assert.equal(resolveInboundModel("claude-opus-9-9").target, null);
     assert.equal(resolveInboundModel("claude-sonnet-4-5-20260101").target, null);
     // 目标必须是在册 canonical（派生值漂移时把问题挡在测试里）
     assert.equal(canonicalOf(model), model, `${model} 必须是在册 canonical`);
   });
 
-  it("家族外且非角色名 → target null + 400 文案", () => {
+  it("不在开放集合且非角色名 → target null + 400 文案", () => {
     const miss = resolveInboundModel("claude-sonnet-4-5-20260101");
     assert.equal(miss.target, null);
     assert.match(miss.error ?? "", /unknown model/);

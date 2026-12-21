@@ -215,7 +215,7 @@ function resetChannels(): void {
   clearChannels();
   setChannel(makeChannel("alpha", { signin: true }));
   setChannel(makeChannel("beta", { signin: false }));
-  // alpha 只供 deepseek-v4.1-flash：glm 已移出对外家族，池视图不再有第二型号
+  // alpha 只供 deepseek-v4.1-flash：glm 在册但未开放（默认不在 expose），池视图不再有第二型号
 }
 
 before(() => {
@@ -298,8 +298,8 @@ describe("2. 模型池（model 分组）", () => {
       model: string;
       candidates: Array<{ cid: string; exposed_id: string }>;
     }>;
-    // glm 移出家族后池里只有 deepseek 一个型号，alpha / beta 两家都供
-    assert.equal(parsed.length, 1, `只列对外家族，实际 ${parsed.length}`);
+    // glm 只留在未开放的注册表声明里（本测试夹具没登记它的供给，候选为空），池视图只有 deepseek 一个型号，alpha / beta 两家都供
+    assert.equal(parsed.length, 1, `只列已开放且有候选的模型，实际 ${parsed.length}`);
     const ds = parsed.find((x) => x.model === "deepseek-v4.1-flash");
     assert.ok(ds, "应包含 deepseek-v4.1-flash");
     assert.deepEqual(
@@ -394,7 +394,7 @@ describe("2b. 模型目录：缓存优先 / 首次拉取 / --refresh", () => {
     useRemoteOnly();
 
     await run(["model", "remote"]); // 写入缓存（deepseek-v4.1-flash-0731）
-    refreshState.upstream = ["sn-deepseek-v4-1-flash"]; // 上游变了（家族内的另一种写法）
+    refreshState.upstream = ["sn-deepseek-v4-1-flash"]; // 上游变了（同一在册模型的另一种等价写法）
 
     const cached = await run(["model", "remote"]);
     assert.equal(refreshState.calls, 1, "仍不该打网络");

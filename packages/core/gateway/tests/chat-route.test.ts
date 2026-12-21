@@ -163,7 +163,7 @@ function fakeRes(): { res: ServerResponse; status: () => number | null; body: ()
 // ── A3：池 id 解析失败必须写应答 ─────────────────────────────────────────────
 
 describe("1. A3 池路由：解析失败要写应答（不挂死）", () => {
-  // 非 deepseek 家族的名字一律解析不出来（`resolveInboundModel` → canonicalOf = null）。
+  // 不在册的名字一律解析不出来（`resolveInboundModel` → canonicalOf = null）。
   // 这条分支以前直接 return null（不写应答），调用方（chat-relay）按「已应答」收尾 → 挂死。
   const UNKNOWN_MODEL = "alpha/sn-sn-";
 
@@ -219,7 +219,7 @@ describe("1. A3 池路由：解析失败要写应答（不挂死）", () => {
     }
   });
 
-  it("家族外模型名 → 400（解析失败的另一条入口）", () => {
+  it("不在册的模型名 → 400（解析失败的另一条入口）", () => {
     setChannel(makeChannel("alpha"));
     poolUsage.writeBilling("alpha", { total: { used: 0 } });
 

@@ -234,7 +234,7 @@ describe("model spec：聚合 + 全局规格 + 逐渠道", () => {
     assert.ok(r.out.includes("kimi-k3.1-pro"), r.out);
   });
 
-  it("家族外模型名 → 明确报未知并列出可用模型", async () => {
+  it("不在册的模型名 → 明确报未知并列出可用模型", async () => {
     // 守住另一半：不在册的名字必须明确报未知，而不是静默给出空规格。
     setChannel(makeChannel("alpha"));
     const r = await run(["model", "spec", "longcat-2.5"]);

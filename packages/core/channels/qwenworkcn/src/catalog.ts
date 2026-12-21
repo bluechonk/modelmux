@@ -86,8 +86,9 @@ export function modelSpec(
  * 这是 **key → id 的映射**，不是曝光白名单：上游目录里的模型都会进目录，
  * 对外暴露哪些由注册表的 `channels` 段决定。
  *
- * 历史注记：`flash`（「标准」档）曾映射到 `qwen3.8-flash` 对外档位名；该档位名已移出
- * 对外家族，映射随之删除 —— `flash` 的对外 id 回落为展示名归一（非家族名，池层不放行）。
+ * 当前表是**空的**：上游 key 与展示名能对上时不需要映射。`flash`（「标准」档）的对外 id
+ * 由展示名归一得出，不在注册表的在册全集里，因此池层不放行 —— 要对外就在注册表补条目并
+ * 打开 `expose`，不在这里加映射。
  */
 const POOL_KEY_MAP: Record<string, string> = {};
 
@@ -136,7 +137,7 @@ function withEffort(row: CacheRow): CacheRow {
 /** 展示名 → 对外 id（小写、空格与下划线转连字符、去重连字符）。 */
 function toPublicId(displayName: string, key: string): string {
   // 展示名是中文时不能用它当 id：千问办公的档位模型展示名就叫「标准」「高级」，
-  // 拿它当对外 id 会产出非 ASCII 的模型名，池家族表与客户端选择器都对不上。
+  // 拿它当对外 id 会产出非 ASCII 的模型名，注册表的在册名与客户端选择器都对不上。
   // 判据：展示名只要含非 ASCII 字符就整个丢弃，回退到上游 key（那才是稳定请求键）。
   const named = displayName.trim();
   const base = /^[\x20-\x7e]*$/.test(named) && named !== "" ? named : key;
