@@ -26,9 +26,20 @@ _Avoid_: 「账号列表」——重点不是罗列，是额度排序与切换�
 
 ## 模型家族
 
-对外公布的模型名清单，唯一落点 `pool/model-family.ts`。共享层只允许在这一处出现模型名。
+网关登记的模型名全集（名字、规格、各渠道上游 id、别名），唯一落点是数据文件
+`packages/core/gateway/models.json` —— 共享层代码里不出现厂商模型名（`verify-contract` 强制）。
+`pool/model-family.ts` 只做派生视图，不持有名字。
 
 _Avoid_: 「模型池」——那是运行时的候选与选路机制，见 [POOL-ARCHITECTURE.md](./POOL-ARCHITECTURE.md)。
+
+## 在册 / 开放
+
+**在册** = 在模型家族里（有规格与上游映射，随时可开）；**开放** = 写进注册表顶层 `expose`，
+出现在 `/v1/models` 且客户端可请求。两者是两件事：在册未开放的裸名请求回 400，
+开关由用户在 设置 → 模型 或 `mx model expose|unexpose` 决定。
+
+_Avoid_: 「已下架」「不支持」——在册未开放只是没打开开关，不是能力缺失；
+「白名单」——`expose` 是开放开关，不改变在册集合。
 
 ## 裸模型名
 

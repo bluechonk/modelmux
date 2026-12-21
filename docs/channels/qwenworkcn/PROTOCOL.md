@@ -138,7 +138,7 @@ X-Provider-Name: maas-openai
 ```
 
 `usage` 里带缓存字段：`prompt_tokens_details.cache_creation_input_tokens` /
-`cache_type: "ephemeral"` / `cached_tokens`。[实测]
+`cache_type: "ephemeral"` / `cached_tokens`。`[实测]`
 
 ---
 
@@ -158,9 +158,7 @@ GET https://gateway.qwenwork.cn/algo/api/v2/model/list?Encode=1
 
 `qwork` 桶里的**每一条**都进目录：对外 id 取 `POOL_KEY_MAP` 的显式映射，未登记时用
 展示名归一（小写、空格/下划线转连字符；展示名含非 ASCII 则整个丢弃，回退上游 `key`）。
-`POOL_KEY_MAP` 当前为**空对象**（历史上的 `flash → qwen3.8-flash` 已随该档位从家族表
-移除而删除）—— 也就是说**哪些档位能对外请求完全由注册表的家族表决定**，目录层不再做
-二次收窄。
+`POOL_KEY_MAP` 当前为**空对象** —— 哪些档位能对外请求由统一注册表的在册全集加 `expose` 开关决定（机制见 [POOL-ARCHITECTURE.md](../../POOL-ARCHITECTURE.md) §2），目录层不做二次收窄。
 
 - 条目自带 `price_factor`（倍率）、`max_input_tokens`（缺省 180_000）、`is_vl`、
   `is_reasoning`
@@ -237,8 +235,7 @@ X-QwenWork-App-Mode: standard
 | `/api/v1/adapter/user/daily-credit-notice/claim` | **404 page not found** |
 | `/sash/api/v1/me/daily-check-in/status`（Qoder 那套） | **404** |
 
-`Buddy2api/providers/qwenwork/checkin.py` 的注与此一致：「1.3.1 的 claim 路由已经没有了，
-官方文档说日额度是自动发的」，故它只读 `wallets.daily_credits`。
+`Buddy2api/providers/qwenwork/checkin.py` 的注与此一致：日额度由上游自动发放，故它只读 `wallets.daily_credits`。
 
 本渠道因此**不实现签到**：`signin.status()` 报「上游无签到接口（日额度自动发放）」，
 `claim()` 返回业务失败（不抛错，让自动签到调度器跳过本渠道）。
@@ -249,8 +246,8 @@ X-QwenWork-App-Mode: standard
 
 1. **COSY 版本存疑**：两份参考分别写 `1.1.32` 与 `1.1.59`。当前用 `1.1.32` 真机通过；
    若日后被拒，先试 `1.1.59`。
-2. **对外放什么由家族表决定**：目录层不再做档位收窄（`POOL_KEY_MAP` 为空），
-   新增档位要对外暴露时改 `model-family.ts` 与注册表，不是改渠道代码。
+2. **对外放什么由统一注册表决定**：目录层不做档位收窄（`POOL_KEY_MAP` 为空），
+   对外是注册表的在册全集加 `expose` 开关。注册表为 qwenworkcn 声明了 12 个模型（见 `packages/core/gateway/models.json:24`），随包默认只开放 `deepseek-v4.1-flash`。
 3. **扣费读数不实时**：实测中钱包读数在多次调用后并不总是变化（个人免费版可能先走
    免费额度，或结算有延迟）。判断「是否扣费」需间隔一段时间再读 `wallets`。
 4. **上下文档位**：取目录条目自带的 `max_input_tokens`（缺省 180_000）；上游给的是

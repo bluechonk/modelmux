@@ -418,8 +418,9 @@ export function channelContextWindowOf(model: string, cid: string): number | und
 /**
  * 某渠道供哪些**对外开放**的模型（`[对外名, 上游名]` 对），按 `expose` 顺序。
  *
- * 给 `mx model <cid>` 与控制台渠道行用：供给范围以**注册表**为准，不再读渠道目录 ——
- * 渠道那份 `models.json` 已取消（见 docs/MODEL-CATALOG.md），全新安装下没有可读的表。
+ * 给 `mx model <cid>` 与控制台渠道行用：这里只读注册表（`expose` ∩ `channels[cid]`），
+ * 为的是未登录 / 目录还没拉到时也答得出「本渠道对外供哪些模型」。运行时**候选收集**
+ * 仍然现读渠道目录（`catalog.exposedIds()` ∪ 注册表声明，见 docs/POOL-ARCHITECTURE.md §2.4）。
  */
 export function exposedIdsForChannel(cid: string): Array<[model: string, upstream: string]> {
   const out: Array<[string, string]> = [];

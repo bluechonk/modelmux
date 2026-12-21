@@ -11,7 +11,7 @@
 2. [认证](#2-认证) —— 头清单、凭据字段、唯一登录路径、未采纳路径、续期、用户信息
 3. [对话请求](#3-对话请求) —— 请求体、必需头、思考控制、特殊约束
 4. [流式响应](#4-流式响应标准-openai-兼容)
-5. [模型目录](#5-模型目录) —— 拉取、响应字段、图片能力、展示名、兜底表、缓存、规格表
+5. [模型目录](#5-模型目录) —— 拉取、响应字段、图片能力、展示名、目录来源、缓存、规格
 6. [额度查询](#6-额度查询) —— 三个来源、每日积分领取状态、余额、登录奖励、业务信封
 7. [特殊机制](#7-特殊机制)
 8. [使用与实测](#8-使用与实测) —— 登录差异、推荐模型、限制与坑、怎么测
@@ -42,7 +42,7 @@ RACCOON_OFFICE_PREFIX  = '/api/web/office/v3'      # 每日积分领取状态挂
 | 模型目录 | GET | Bearer |
 | 积分余额 | GET | Bearer |
 | 账单（查奖励是否已领 / 今日入账） | GET | Bearer |
-| 登录奖励（一次性） | POST | Bearer + `X-Client-Platform` |
+| 登录奖励（一次性） | POST | Bearer + `X-Client-Platform`（本仓只导出备用，不调用） |
 | 每日积分领取状态（`daily_point_claim`） | GET | Bearer + `X-Client-Platform` |
 
 **续期的桌面端备份前缀**：`/api/electron/auth/v1/refresh` `[参考]`
@@ -78,8 +78,7 @@ RACCOON_OFFICE_PREFIX  = '/api/web/office/v3'      # 每日积分领取状态挂
 - 回调：本地 `http://127.0.0.1:<port>/callback?authorization_code=…&state=…`（主路径）；
   `office-raccoon://auth/callback?code=…&state=…`（桌面客户端兼容）；换码失败业务码 `200035`
 - 客户端身份常量（`src/upstream.ts`）：`CLIENT_PLATFORM = 'desktop-windows-x64'`、
-  `CLIENT_VERSION = 'v1.1.5'`、`USER_AGENT = 'Raccoon Work/1.1.5 (Windows)'`
-  （官方桌面端 1.1.5；旧文档写的 `desktop-windows` / `v1.0.35` 已过期）
+  `CLIENT_VERSION = 'v1.1.5'`、`USER_AGENT = 'Raccoon Work/1.1.5 (Windows)'`（官方桌面端 1.1.5）
 
 ---
 
@@ -163,11 +162,11 @@ RACCOON_OFFICE_PREFIX  = '/api/web/office/v3'      # 每日积分领取状态挂
 
 ### 2.3 本仓不实现的三条路径（协议事实备查）
 
-三条路径**本仓均无实现**（`encryptPhone` / `sendSms` / `loginWithSms` 与本地登录页都已删除），
+三条路径**本仓均无实现**（代码里没有 `encryptPhone` / `sendSms` / `loginWithSms`，也没有本地登录页），
 也不构成第二条登录路径。保留端点形态只为将来若要恢复时有据可依 ——
 **恢复前必须先解决 `captcha_param`（阿里云滑块产物）的来源问题**。
 
-**为什么删**：授权码路径有端到端实测，短信路径一条都没有；`send_sms` 的 `captcha_param`
+**为什么不做**：授权码路径有端到端实测，短信路径一条都没有；`send_sms` 的 `captcha_param`
 必需而本仓没有任何代码能产出该产物；三份参考实现全树检索 `send_sms` /
 `login_with_sms` / `aes-128-cfb` 零命中，两家都只实现授权码一条。
 
@@ -234,14 +233,14 @@ body: { "authorization_code": "<回调里的 authorization_code>" }
    失败：HTTP 400 + { "code": 200035, "message": "authorization_code_not_found_error" }（终态：码已失效/已消费）
 ```
 
+**换码失败业务码 `200035`** 是终态（码已失效/已消费），CLI 报错提示重新登录；`state` 逐字校验，裸 code 或没带 `state` 的回调记为未校验（`stateVerified: false`）。
+
 **兼容路径**：官方桌面端用 `login_source=desktop`，登录后跳
 `office-raccoon://auth/callback?code=…`。本插件是宿主侧 Node 进程，注册不了自定义协议，
 浏览器没有桌面客户端时不会跳转；`parseLoginCallback` 仍接受这种 URL，供手工/脚本注入。
 
 **测试 / 脚本注入**：`RACCOON_LOGIN_CALLBACK` 或 login options 的 `callback`；
 本地 HTTP 回调和 `office-raccoon://` 两种 URL 都能解析。
-
-旧的「从地址栏复制整条回调 URL 再粘贴」不再是主流程；本地回调自动完成。
 
 **为什么不用 `/login/mp?code=…`**：那条是**官方手机 App 扫码**专用（官方桌面端的
 二维码、网站自己的微信登录二维码都用它），但网页端**没有该路由** —— 真实浏览器
@@ -313,20 +312,20 @@ GET https://xiaohuanxiong.com/api/web/auth/v1/user_info
 非交互场景可用环境变量 `RACCOON_LOGIN_CALLBACK` 注入回调 URL（本地 HTTP 或
 `office-raccoon://` 均可）。
 
-**容器部署不需要本地回调。** 授权页在 `login_source=desktop` 且不带 `redirect`
-参数时，把结果拼成深链 `office-raccoon://auth/callback?code=…&state=…`
-（判据见授权页 JS：`e.desktop && !e.desktopCallback ? "office-raccoon://auth/callback" : e.redirect`）。
-这条路径不碰 `127.0.0.1`，浏览器打不开该协议也无妨 —— 用户把地址栏那一整条粘回来即可：
+**注入回调模式**：`options.callback` 或 `RACCOON_LOGIN_CALLBACK` 给出回调 URL 时不启动本地回调服务器，
+直接把注入值交给 `parseLoginCallback`，取其中的 `authorization_code` 换凭证
+（`pasteCode` / stdin 只在注入 URL 缺失时参与等待）。服务端已签发深链时，
+用户把地址栏那一整条粘回来即可：
 
 1. 面板 / CLI 发起登录，打开打出的授权页；
 2. 官方页登录完成，地址栏变成 `office-raccoon://auth/callback?code=…&state=…`；
 3. 把整条 URL 粘回控制台的输入框，`pasteCode` 通道解析后调
    `POST {authBase}/login_with_authorization_code` 换凭证。
 
-state 逐字校验、一次性消费，回调解析要求 `scheme=office-raccoon` / `host=auth` /
+state 逐字校验（预期值非空且回带不一致即拒）；回调解析要求 `scheme=office-raccoon` / `host=auth` /
 `path=/callback` 全等，不做前缀匹配。
 
-**短信登录链路本仓不实现**（`send_sms` + `login_with_sms` 与手机号本地校验一并删除）——
+**短信登录链路本仓不实现**（代码里没有 `send_sms` / `login_with_sms`）——
 判据与协议形态见 §2.3；本渠道**只有授权码网页登录一条**。
 
 ---
@@ -355,7 +354,7 @@ state 逐字校验、一次性消费，回调解析要求 `scheme=office-raccoon
 
 ### 3.2 必需请求头
 
-**对话请求实际携带的 6 个头**（完整清单与来源见 §2.1）：
+**对话请求实际携带的头**（`buildChatHeaders`：基础族 + 客户端身份六件 + 链路/会话关联三件；完整清单与来源见 §2.1）：
 
 ```
 Accept: text/event-stream
@@ -363,11 +362,15 @@ Content-Type: application/json
 Authorization: Bearer <access_token>
 X-Org-Code: <office_identity or "">
 X-Raccoon-Language: zh
-X-Client-Platform: desktop-windows
+X-Client-Platform: desktop-windows-x64
 ```
 
-对话请求**不带** `User-Agent`（只有鉴权端点与模型目录/user_info 带），
-也**不带** `X-Client-Version` / `X-Client-Device-ID`（后者随短信路径移除）。
+`X-Client-Platform` 下发 `desktop-windows-x64`；对话专用头族另追加 `x-client-name` / `x-client-platform` /
+`x-client-version` / `x-client-os-version` / `x-client-channel` / `x-client-device-id` 与链路及会话关联三件
+（`X-Request-Id` / `X-RACCOON-Session-ID` / `X-RACCOON-Turn-ID`）。
+
+对话请求**不带** `User-Agent`；鉴权域请求（换码 / 续期 / 用户信息）由 `cred.ts` 单独构造头族，模型目录由 `jsonHeaders` 带 `User-Agent`。
+对话请求不带短信登录路径用过的 `X-Client-Version` / `X-Client-Device-ID`（小写 `x-client-*` 是另一组头，见上）。
 
 ### 3.3 思考控制的完整实测结论
 
@@ -464,9 +467,28 @@ thinking.type: expected one of `adaptive`, `enabled`, `disabled`
 
 ## 5. 模型目录
 
-**对外暴露范围**：随包 `models.json` 给 `sn-glm-5-3-flash` 标了 `hidden` —— 网关里
-`glm-5.3-flash` 已移出对外家族，本渠道不进它的候选。隐藏集合由共享层 `hiddenModelIds()`
-并集读用户表与随包快照（读不到即抛错），目录数据照常保留。
+**对外模型面**由统一模型注册表决定：随包表 `packages/core/gateway/models.json` 是在册全集，
+顶层 `expose` 决定对外开放哪些模型，默认只开放 `deepseek-v4.1-flash`（用户在设置 → 模型 或
+`mx model expose|unexpose` 自行开关）。归属文档是 [MODEL-CATALOG.md](../../MODEL-CATALOG.md) 与
+[POOL-ARCHITECTURE.md](../../POOL-ARCHITECTURE.md) §2。
+
+**本渠道在注册表里的声明**：在册全集 23 条的 `channels` 段有 6 条指向 Raccoon ——
+`deepseek-v4.1-flash` → `sn-deepseek-v4-1-flash-1017`、`glm-5.3-flash` → `sn-glm-5-3-flash`、
+`kimi-k3.1-pro` → `sn-kimi-k3-1-pro`、`glm-5.4` → `sn-glm-5-4`、`minimax-m4` → `sn-minimax-m4`、
+`qwen4-max` → `sn-qwen4-max`。
+
+**上游 id**：`deepseek-v4.1-flash` 的 Raccoon 上游 id 是 `sn-deepseek-v4-1-flash-1017`（生效倍率 0.25）；
+同目录另有 `sn-deepseek-v4-1-flash-1214` 条目（生效倍率 0.45），注册表不指向它。
+注册表条目含模型规格与上游 id 映射；渠道模型清单的实时来源是本渠道的上游目录。
+
+**渠道隐藏标记**：`hiddenModelIds()` 并集读用户表 `<root>/channels/<cid>/models.json` 与随包快照
+（`packages/core/gateway/src/runtime/channel-models.ts:113-124`），随包快照缺失时按空集处理；
+它只做渠道维度的展示过滤。本渠道没有随包快照，Raccoon 用户表与快照都没有 `hidden` 行，
+`sn-glm-5-3-flash` 不带隐藏标记；条目是否对外由注册表的 `expose` 决定。
+
+**目录来源**：清单来自远端目录缓存 `<root>/channels/raccoon/cache/models.json`（`fetched_at` 记录
+拉取时刻，`source: "remote"`）。新装首启尚未拉到时缓存不存在，候选由统一注册表 `channels.raccoon`
+的 6 条声明兜底（[MODEL-CATALOG.md](../../MODEL-CATALOG.md) §5）。本渠道包没有 `models.json`，新装没有可浇种的离线表。
 
 **deepseek-v4.1-flash 供给实测（2026-11-14）**：上游 id `sn-deepseek-v4-1-flash-1017`——
 上下文窗口 `1000000` / 最大输出 `100000` / 倍率 x0.25（`effectiveMultiplier` 同值）。
@@ -489,7 +511,7 @@ X-Raccoon-Language: zh
 → { code: 0, data: { categories: [ { type, models: [ ... ] } ] } }
 ```
 
-失败时返回**空数组**：适配器据此回退兜底表。
+失败时返回**空数组**：适配器据此回退离线来源（同 §5 开头）。
 
 ### 5.2 响应字段名
 
@@ -537,11 +559,11 @@ X-Raccoon-Language: zh
 `tags` 的真实用途是**客户端「Raccoon-Auto 选模」的偏好标签** —— 它回答的是
 「该模型适不适合处理这类任务」，**不是**「能不能吃图」。
 
-**判定顺序**（`src/catalog.ts` 的 `supportsImage`）：条目自带 `supportsImage` 声明
-（随包快照的 `models.json`）为 `true` → 直接可用；否则看远端 `tags` 是否含
-`vision` / `image` / `image-understanding`。没有「按模型 id 的硬编码白名单」——
-已确认的个案是**数据**（快照里的 `supportsImage` 字段），不是代码分支。
-兜底表条目同样以该字段为准。
+**判定顺序**（`src/catalog.ts` 的 `supportsImage`）：先看用户表 `<root>/channels/raccoon/models.json`
+里同 id 条目的 `supportsImage` 声明（`=== true` 即直接可用），未声明再看远端 `tags` 是否含
+`vision` / `image` / `image-understanding`。没有「按模型 id 的硬编码白名单」—— 已确认的个案是
+**数据**（用户表里的 `supportsImage` 字段），不是代码分支。
+没有随包快照可浇种，新装用户的该表只可能来自用户自己编辑或旧安装残留。
 
 **顺带发现：`sn-glm-5-3` 节点不一致（provider 侧缺陷）**
 它 3 次里只对 1 次。错误体暴露网关有 3 个 fallback 组
@@ -552,52 +574,58 @@ X-Raccoon-Language: zh
 远端的 `billing_effective_multiplier`（当前生效）、`billing_multiplier`（原价）、
 `billing_status`、`billing_status_note` 被解析进目录条目（`src/catalog.ts` 的
 `ModelEntry`），供池层取倍率用。**展示名里的倍率后缀由谁拼接、按什么规则，本仓
-没有实现**；`models.json` 里的 `name` 是纯文本（如 `GLM-5-3-Flash · x0.2→x0.1`），
-直接取自数据，不经二次格式化。
+没有实现**；展示名 `name` 直接取远端的 `description`（缺失时回落目录条目的 `name` 或 id），
+不经二次格式化。
 
-### 5.5 兜底静态模型表（6 个 `visible:true` 模型）
+`ModelEntry` 里没有 `supportsImage` 字段的条目会被判成纯文本；旧安装残留的用户表里若有该字段，
+按 §5.3 的判定顺序优先于远端 `tags`。
 
-来源：2026-09-26 实测 `GET /api/web/llm/v2/model_catalog`。
+### 5.5 当前目录（2026-12-18 刷新实测）
 
-| id | name | contextWindow | maxTokens | supportsImage |
-|---|---|---|---|---|
-| `sn-sensenova-6-8-flash` | SenseNova-6.8-Flash · 免费 | 256_000 | 63_999 | true |
-| `sn-sensenova-6-8-flash-lite` | SenseNova-6.8-Flash-Lite · 免费 | 256_000 | 63_999 | true |
-| `sn-glm-5-3` | GLM-5-3 · x0.75 | 1_000_000 | 100_000 | true |
-| `sn-kimi-k3` | Kimi-K3 · x1 | 1_000_000 | 100_000 | true |
-| `sn-glm-5-3-flash` | GLM-5-3-Flash · x0.2→x0.1 | 1_000_000 | 100_000 | true |
-| `sn-deepseek-v4-1-flash` | DeepSeek-V4.1-Flash · x0.25 | 1_000_000 | 100_000 | true |
+上游 `GET /api/web/llm/v2/model_catalog` 的 `chat` 分类（`visible !== false`）共 9 条：
 
-**不含** `Raccoon-Auto`：它是客户端 i18n 条目渲染的「自动选模」入口，
-不是远端模型 —— 直接发给 `chat/completions` 会 404。
-也不含 3 个 `visible:false` 的 `raccoon-*` 内部模型。
+| id | 生效倍率 | contextWindow | maxOutput |
+|---|---|---|---|
+| `sn-sensenova-6-9-flash` | 0（原价 0.5，`limited_free`） | 1_000_000 | 100_000 |
+| `sn-sensenova-6-8-flash-lite` | 0（原价 0.5，`limited_free`） | 262_144 | 65_536 |
+| `sn-qwen4-max` | 0.75 | 1_000_000 | 100_000 |
+| `sn-minimax-m4` | 0.75（原价 1，`discount`） | 1_000_000 | 262_144 |
+| `sn-glm-5-4` | 1 | 1_000_000 | 100_000 |
+| `sn-kimi-k3-1-pro` | 1 | 1_000_000 | 100_000 |
+| `sn-glm-5-3-flash` | 0.2 | 1_000_000 | 100_000 |
+| `sn-deepseek-v4-1-flash-1017` | 0.25（原价 0.5，`discount`） | 1_000_000 | 100_000 |
+| `sn-deepseek-v4-1-flash-1214` | 0.45（原价 0.5，`discount`） | 1_000_000 | 100_000 |
+
+2026-09-26 实测过的 `sn-glm-5-3`、`sn-sensenova-6-8-flash`、`sn-kimi-k3`、`sn-deepseek-v4-1-flash`
+已不在这次目录里。
+
+**不含 `Raccoon-Auto`**：它是客户端 i18n 条目渲染的「自动选模」入口，不是远端模型 —— 直接发给 `chat/completions` 会 404。
+也不含 `visible:false` 的 `raccoon-*` 内部模型。
+
+`sn-deepseek-v4-1-flash-1017` 的 2026-11-14 供给值（1_000_000 / 100_000 / x0.25，§5 开头）仍是目录里该条目的生效值；`sn-glm-5-3-flash` 的目录条目是 0.2（折扣已结束，`billingStatus` 为 `normal`）。
+2026-12-18 的目录是当前实测记录；后续刷新以 `model_catalog` 的响应为准。
 
 ### 5.6 缓存策略
 
-只缓存**真实远端目录**（成功结果 5 分钟、失败/空结果 30 秒冷却），兜底表每次现算。
+只缓存**真实远端目录**（成功结果 5 分钟、失败/空结果 30 秒冷却），离线兜底每次现算。
 同一时刻的并发刷新**没有去重**：多个请求会各拉一次，靠 TTL 降低概率而非互斥。
 
-### 5.7 已知规格表（`modelSpec` 钩子）
+### 5.7 渠道规格（`modelSpec` 钩子）
 
-`catalog.modelSpec(modelId)` 按**公开规格**回答「上下文窗口 / 单次回复最大输出」
-（契约见 [CONTRACT-TS.md](../../CONTRACT-TS.md) §5.3），
-供池层透出到 `GET /v1/models` 的 `context_window` / `max_output_tokens`。
+`catalog.modelSpec(modelId)` 回答本渠道某模型的「上下文窗口 / 单次回复最大输出」（契约见
+[CONTRACT-TS.md](../../CONTRACT-TS.md) §4.1），供池层在**离线兜底**时透出。
 
-**取值优先级**（三层，见 [MODEL-SPECS.md](../../MODEL-SPECS.md) §0）：
+**取值优先级**（三层）：上游目录声明（`params.context_window` / `params.max_tokens`，见 §5.2）在
+本渠道目录条目里优先用；上游没下发时用用户表 `<root>/channels/raccoon/models.json` 的规格行兜底；
+两者都没有时是网关兜底值（200000 / 65536）。
 
-1. **上游目录声明** —— 本渠道**自带**这两个数（`params.context_window` /
-   `params.max_tokens`，见 §5.2），池层**优先**用它；
-2. **渠道已知规格表**（本节）—— 上游**没下发**时兜底；
-3. **网关兜底值**（200000 / 65536）—— 两者都没有。
+**对外报值不取这条链**：`/v1/models` 的上下文窗口与输出上限由统一注册表决定，见
+[MODEL-CATALOG.md](../../MODEL-CATALOG.md)；`mx model spec` 的诊断取值链见 [MODEL-SPECS.md](../../MODEL-SPECS.md) §0。
+上游声明的其实是「平台配额」而非逐型号规格（2026-10-20 实测：`glm-5.3` / `kimi-k3` / `glm-5.3-flash` /
+`deepseek-v4.1-flash` 一律 `1_000_000` / `100_000`，只有 `sensenova-6.8-flash(-lite)` 是
+`256_000` / `63_999`），客户端据此请求不会被上游打回 4xx。
 
-**上游声明的其实是「平台配额」而非逐型号规格**（2026-10-20 实测）：
-4 个型号（`glm-5.3` / `kimi-k3` / `glm-5.3-flash` / `deepseek-v4.1-flash`）
-一律是 `1_000_000` / `100_000`，只有 `sensenova-6.8-flash(-lite)` 是
-`256_000` / `63_999`。故 `/v1/models` 报的是**这条渠道实际能给的上限**
-（按 [MODEL-CATALOG.md](../../MODEL-CATALOG.md) 的注册表口径），不是模型公开规格 —— 客户端据此
-请求不会被上游打回 4xx。
-
-**规格表（键是归一后的规范模型名，`sn-glm-5-3-flash` → `glm-5.3-flash`）**：
+**回退规格（数据相，键是归一后的规范模型名，`sn-glm-5-3-flash` → `glm-5.3-flash`）**：
 
 | 规范模型名 | contextWindow | maxOutputTokens | 来源 |
 |---|---|---|---|
@@ -608,9 +636,12 @@ X-Raccoon-Language: zh
 | `sensenova-6.8-flash` | （留空） | （留空） | 官方无公开规格 |
 | `sensenova-6.8-flash-lite` | （留空） | （留空） | 官方无公开规格 |
 
-来源：渠道包根的 `models.json`（联网核实的唯一事实源）；
-对外规格以统一注册表为准，见 [MODEL-CATALOG.md](../../MODEL-CATALOG.md)；
+来源：旧版随包表的数据。本渠道包**没有** `models.json`，新装时这条链读不到任何行，`modelSpec()` 返回
+`undefined`；旧安装的用户表残留仍会读到。渠道目录条目里的值（§5.5）才是目录自身的规格。
 **官方无公开规格的型号一律留空**（回落兜底值），不编造数字。
+
+2026-12-18 的目录共 9 条可见 chat 型号（§5.5）；`sn-glm-5-3`、`sn-kimi-k3` 与 `sn-sensenova-6-8-flash`
+三条不在其中。`sn-kimi-k3-1-pro` 是注册表模型 `kimi-k3.1-pro` 的上游 id（§5 开头）。
 
 ---
 
@@ -757,6 +788,8 @@ code = record.code if isinstance(record.code, int) else (status if status >= 400
 
 ### 8.2 推荐模型
 
+下表是 2026-11-14 前后的实测结论（生效倍率以 §5.5 的当前目录为准）；型号是否开放由注册表 `expose` 决定（§5 开头）。
+
 | 模型（池 id） | 结论 | 等级 |
 | --- | --- | --- |
 | `raccoon/sn-glm-5-3-flash`（文档中亦记作 `glm-5.3-flash`） | **本渠道倍率最低**（原价 0.2 → 生效 0.1），自动化测试首选 | `[实测]` |
@@ -765,8 +798,8 @@ code = record.code if isinstance(record.code, int) else (status if status >= 400
 
 ### 8.3 已知限制与账号坑
 
-1. **免费档只有 sensenova 系**：`sn-sensenova-6-8-flash` / `-lite` 生效倍率 0；
-   其余型号最低是 `glm-5.3-flash`（原价 0.2 → 生效 0.1）。自动化测试优先用前者。
+1. **免费档只有 sensenova 系**：当前目录里 `sn-sensenova-6-9-flash` / `sn-sensenova-6-8-flash-lite`
+   生效倍率 0（限时）；其余型号最低是 `sn-glm-5-3-flash`（0.2）。自动化测试优先用免费档。
 2. **工具往返在上游侧不稳定**（工具轮次长时间不返回），2026-10-19 实测只做了单轮最小对话。
 3. **账号池薄**：池内账号少，被判 `error` 后没有备选可切，网关直接回 503 `not_authenticated`；
    用 `mx relogin raccoon` 重新授权即可恢复（见下「实测」）。
@@ -803,11 +836,10 @@ mx model raccoon --refresh
   （`X-RACCOON-Session-ID` 首条 user 消息派生会话内稳定；`X-RACCOON-Turn-ID` 消息集哈希）。
   版本不合法时整组头被上游丢弃（JustCnc），取抓包值。
 - **IAM 令牌体系**（官方桌面端已签发）：`iss=<host>/iam`、`sub=pu-*`、30 天、无 refresh_token；
-  `/api/web/auth/v1/iam/confirm` 必需。本仓 JWT/uid 口径需兼容分支——**待真机拿到 IAM 票后
-  实现，本轮未改**。
-- **授权页校验器变更风险**（待真机复核，未改实现）：现行解析器要求 64-hex state + `/auth/callback`
+  `/api/web/auth/v1/iam/confirm` 必需。本仓 JWT/uid 口径没有 IAM 兼容分支（见 §2.6 的说明与 §10.2 V1）。
+- **授权页校验器变更风险**（待真机复核）：现行解析器要求 64-hex state + `/auth/callback`
   路径 + `desktop_callback=loopback`；本仓 32-hex + `/callback` 形态不在 2026-11-05 解析器
-  白名单内。失效即改（三份实现已走通新形态）。
+  白名单内（三份实现已走通新形态）。
 - 余额主字段改用 `total_chargeable_points`（含企业加油包的全部可计费额度），
   回退 `available_points`（§6.3）。目录 `display_name` 与账单 `type=income`
   本轮未采用，继续登记。

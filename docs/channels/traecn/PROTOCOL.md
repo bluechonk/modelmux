@@ -483,7 +483,7 @@ Headers: 同对话头（buildHeaders）+ Origin/Referer: https://www.trae.cn/
 - 实测上游目录模型（2026-10-12，新登录账号）：`glm-5.3-flash`、`glm-5.3`、
   `glm-5.3-flashx`、`glm-5.2`、`deepseek-v4.1-flash`、`DeepSeek-V4-Flash-Official`、
   `DeepSeek-V4-Pro-Official`、`kimi-k3`、`kimi-k2.7-code`、`Doubao-Seed-*`、`mimo-v2.6-*`、`step-5-preview`
-  （现状：`glm-5.3-flash` 已被随包 `hidden` 行挡在对外池外，见「推荐模型」的暴露范围）
+  （`glm-5.3-flash` 是否对外由统一注册表的 `expose` 决定，注册表已为 traecn 声明该模型，见 §8.2）
 - **deepseek-v4.1-flash 供给实测（2026-11-14）**：目录条目 `contextWindow: 1000000` /
   倍率 x0.06；**最大输出上游不给**（`maxOutput: 0`，共享层兜底 65,536，见
   [MODEL-CATALOG.md](../../MODEL-CATALOG.md) §6）。缓存：原始响应带
@@ -559,7 +559,7 @@ chat_v3, builder_v3, solo_coder, solo_design_lite, solo_design_remote,
 git_ai, code_reviewer, code_review_summary, multimodal, system_diagnosis
 ```
 
-它**同时是白名单与排序表**：不在表内的通道**整组丢弃**（连同其独有模型）；
+它**同时是白名单与排序表**（`packages/core/channels/traecn/src/catalog.ts:299-333`）：不在表内的通道**整组丢弃**（连同其独有模型）。
 同一模型被多个白名单通道列出时，按「空档位不得覆盖有档位」→「两侧都有档位时取更靠前者」→
 其余「后覆盖前」合并。
 
@@ -572,11 +572,11 @@ git_ai, code_reviewer, code_review_summary, multimodal, system_diagnosis
 ### 5.4 兜底模型表（数据，不是代码）
 
 读取实现见 `packages/core/channels/traecn/src/catalog.ts:133-151` 的 `seedEntries()`：
-清单与 `hidden` 标记都落在**随包快照**（构建产物 `packages/cli/dist/models/traecn.json`，
-首启浇种到 `<root>/channels/traecn/models.json`）；代码只补平台默认值。
-渠道包根**没有** `models.json`，也没有内联表。
+清单与 `hidden` 标记是**用户表** `<root>/channels/traecn/models.json` 的数据，渠道包根没有 `models.json`。
+读取该表靠 `ensureChannelModels()`（`packages/core/gateway/src/runtime/channel-models.ts:257-267`），候选种子路径是随包快照与包根 `models.json`，两处都没有时该表可为空。
+代码只补平台默认值（`DEFAULT_FUNCTION` 与各布尔/档位的初值）。
 
-快照的模型 id 清单（32 条，`(hidden)` 为快照里标隐藏的条目）：
+用户表的模型 id 清单（当前 32 条，`(hidden)` 为用户表里 `hidden: true` 的 4 条）：
 
 ```text
 DeepSeek-V4-Flash-Official, Doubao-Seed-2.1-Pro, seed-code-pro-0430,
@@ -590,8 +590,8 @@ custom_model_deepseek_reasoner, custom_model_deepseek_v4,
 explore_sub_agent_v13(hidden), explore_sub_agent_v2(hidden), summary(hidden)
 ```
 
-兜底表只给**模型 id**：窗口 / 输出上限**不写估值**（上游没声明就是未声明）——
-数值一律由 `modelSpec` 按公开规格给（见 §5.5）。
+兜底表只给**模型 id**：窗口 / 输出上限**不写估值**（上游没声明就是未声明）。
+数值由 `modelSpec` 先从用户表取，取不到返回 `undefined`，不编造数字（见 §5.5）。
 
 ### 5.5 已知规格表（`modelSpec` 钩子）
 
@@ -653,7 +653,7 @@ explore_sub_agent_v13(hidden), explore_sub_agent_v2(hidden), summary(hidden)
 | `qwen3.8-max` | 1_000_000 | 131_072 | 公开规格 |
 | `step-5-preview` | 1_048_576 | 65_536 | 公开规格 |
 
-数值落点为随包快照 `models.json`（与本文一致；读取见 §5.4 的 `seedEntries()`）；
+数值落点为**用户表** `<root>/channels/traecn/models.json`（读取见 §5.4 的 `seedEntries()` 与 `packages/core/channels/traecn/src/catalog.ts:103-122` 的 `modelSpec`）。
 对外规格以统一注册表为准，见 [MODEL-CATALOG.md](../../MODEL-CATALOG.md)。
 
 **留空（官方无公开规格 / 非公开型号）**：
@@ -699,10 +699,10 @@ Sec-Fetch-Dest/Mode/Site: empty/no-cors/none
 ```
 
 **设备身份确定性派生**（对齐 trae-mate 的 `device_map.rs`，实现见 `packages/core/channels/traecn/src/cred.ts:259-285`）：
-`SHA256(utf8("<salt>:<user_id>") ++ counterBE32)` 串联流
-- `deviceId15` salt=`devid`（15 位数字）
-- `marketUserId` salt=`market`（version 4 / variant RFC4122 的 UUID）
-- `sessionId` salt=`sess`（64 hex）
+只有签到设备号串接计数器，另两个是单次哈希：
+- `deviceId15` salt=`devid`：`SHA256("devid:"+uid ++ counterBE32)` 取前 32 hex → 十进制前 15 位
+- `marketUserId` salt=`market`：`SHA256("market:"+uid)` 前 32 hex 拼成 version 4 / RFC4122 的 UUID
+- `sessionId` salt=`sess`：`SHA256("sess:"+uid)` 全 64 hex
 
 每个账号稳定唯一，从而规避「每设备每天一次」配额。
 
@@ -850,14 +850,14 @@ POST /trae/api/v2/pay/ide_user_ent_usage      body {"require_usage": true, "req_
 
 | 模型（池 id） | 结论 | 等级 |
 | --- | --- | --- |
-| `traecn/mimo-v2.6-flash` / `doubao-seed-code` | **本渠道倍率最低**（0.06）；家族外，网关不代理，仅渠道直连调试用 | `[实测]` |
-| `traecn/deepseek-v4.1-flash` | 2026-10-20 AppID 修复后实测可用（非流式 / 流式均 200）；本渠道现供的**对外家族模型**，自动化测试走网关时选它 | `[实测]` |
+| `traecn/mimo-v2.6-flash` / `doubao-seed-code` | **本渠道倍率最低**（0.06）；不在统一注册表 `expose` 开放集合里，网关一律 400，仅渠道直连调试用 | `[实测]` |
+| `traecn/deepseek-v4.1-flash` | 2026-10-20 AppID 修复后实测可用（非流式 / 流式均 200）；在册且默认开放，自动化测试走网关时选它 | `[实测]` |
 | `traecn/kimi-k3` | 倍率 1.83 —— **禁用于自动化测试** | `[实测]` |
 
-**对外暴露范围**：本渠道只供 `deepseek-v4.1-flash`。`glm-5.3-flash`（2026-11-07 实测上游
-动态目录已下发）在随包快照里有预登记的 `hidden` 行，`exposedIds()` 按 id 与
-归一化规范名双口径过滤 —— 隐藏集合由共享层 `hiddenModelIds()` 并集读用户表与随包快照
-（读不到即抛错），条目级 `hidden` 字段拦不住远端条目（恒 false）。
+**对外暴露范围**：由统一模型注册表和顶层 `expose` 开关决定，本渠道不另设范围（机制见 [POOL-ARCHITECTURE.md](../../POOL-ARCHITECTURE.md) §2）。
+注册表为 traecn 声明了 16 个模型（`packages/core/gateway/models.json:31` 的 `glm-5.3-flash` 等），随包默认 `expose` 只有 `deepseek-v4.1-flash`（`packages/core/gateway/models.json:3`）。
+其余在册模型默认未开放，可在设置 → 模型 或 `mx model expose <模型名>` 打开，不在开放集合里的名字一律 400。
+`catalog.exposedIds()` 仍按共享层 `hiddenModelIds()` 并集读用户表与随包快照过滤 `hidden` 条目（`packages/core/channels/traecn/src/catalog.ts:584-598`，快照读不到时返回空集）。
 
 ### 8.3 已知限制
 

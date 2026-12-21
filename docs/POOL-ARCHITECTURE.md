@@ -34,14 +34,15 @@
 - **对外形态**：一个 base URL（`http://127.0.0.1:4412/v1`）+ **对外开放的裸模型名**
   （§2）。客户端只说要哪个模型，**哪家渠道出**由网关按账号池剩余额度自动挑，失败顺延下一家 —— 见 §2。
 
-> 渠道对客户端**透明**：请求里不带渠道前缀；家族外的模型名（哪怕是别家真实存在的模型）
+> 渠道对客户端**透明**：请求里不带渠道前缀；不在开放集合（`expose`）里的模型名
+> （哪怕是别家真实存在的模型）
 > 一律 `400 unknown_model`。对外模型面是网关的**产品面**，数据在
 > `packages/core/gateway/models.json`（在册全集 + `expose` 开关）。
 >
 > **入站协议**：除 OpenAI chat（`/v1/chat/completions`）外，网关原生服务 Anthropic
 > Messages（`/v1/messages`，Claude Code 直连）与 OpenAI Responses（`/v1/responses`，
 > Codex 直连）—— 请求翻译成内部 chat 形态后走**同一条**池转发管线，回程按协议编码；
-> 这两条路径上家族外的模型名一律 400；唯一例外是 Claude Desktop 的三个角色名，
+> 这两条路径上不在开放集合里的模型名一律 400；唯一例外是 Claude Desktop 的三个角色名，
 > 按固定表映射到池模型（见 [CONTRACT-TS.md §4.1.1](./CONTRACT-TS.md)）。
 > 端点、解析与客户端接入见 [CLIENT-INTEGRATION.md](./CLIENT-INTEGRATION.md)。
 
@@ -58,18 +59,19 @@
 
 | 对外模型 id | 渠道侧等价写法（只用于内部归一） | `owned_by` | 候选渠道（**以渠道目录实时声明为准**，下列为实测示例） |
 |---|---|---|---|
-| `deepseek-v4.1-flash` | `deepseek-flash`（workbuddy 的上游 id） | `deepseek` | traecn、loomy、workbuddy、raccoon、codebuddycn、catpaw（渠道级窗口 600k）—— 上游写法逐渠道不同（如 raccoon 的 `sn-deepseek-v4-1-flash-1017`），catpaw 的渠道级窗口见注册表 `channels.catpaw.contextWindow` |
+| `deepseek-v4.1-flash` | `deepseek-flash`（workbuddy / qwenworkcn 的上游 id）、`sn-deepseek-v4-1-flash-1017`（raccoon） | `deepseek` | traecn、loomy、workbuddy、raccoon、codebuddycn、qwenworkcn、catpaw（声明渠道级窗口 600k） |
 **客户端只认已开放的裸名**：入站解析放行的只有 `expose` 里的名字（大小写不敏感，可带
 `modelmux/` 前缀与 `[1m]` 后缀）。渠道侧等价写法（`deepseek-flash`、
 `sn-deepseek-v4-1-flash-1017`）只用于把**渠道目录条目**归到在册模型，客户端写了照样
-`400`。在册未开放的型号可在设置页「模型」区打开，或用 `mx model expose <模型名>`。
+`400`。在册未开放的型号在 设置 → 模型 或 `mx model expose` 打开。
 
 > 候选渠道 = **渠道目录 `exposedIds()` 现算** ∪ **注册表 `channels` 声明**（兜底，见
 > [MODEL-CATALOG.md](./MODEL-CATALOG.md) §5）：目录是上游能力的实时事实（上游加/下模型、
 > 用户改 `hidden` 都立刻反映），注册表保证新装 / 未登录 / 目录未拉时候选不消失。
 > 隐藏条目（`hidden` / `visible === false`）、官方「自定义模型」占位、上游标记不可用的
-> 通道由各渠道自己排除，共享层不做闸门。家族外的条目（各渠道的 kimi / qwen / MiniMax /
-> 豆包 等）**不进对外池**。机械校验见 `scripts/verify-contract.mjs` 的「统一模型注册表」一节。
+> 通道由各渠道自己排除，共享层不做闸门。没被收进在册全集的条目**不进对外池**。
+> 机械校验见 `scripts/verify-contract.mjs`
+> 的「统一模型注册表」一节。
 
 来源：`pool/model-family.ts`（派生视图，数据源见 §2）、`pool/inbound-model.ts`（客户端名解析）、
 `pool/pool-targets.ts`（匹配与候选）、`pool-usage.ts`（账本与额度）。
@@ -97,7 +99,7 @@
    （`DeepSeek-Flash`、`sn-deepseek-v4-1-flash-1017`）照旧归到同一 canonical ——
    于是「目录里写 `deepseek-flash` 的渠道，请求 `deepseek-v4.1-flash` 也能打过去」。
 
-**家族内但没有任何渠道供给**同样是 `400`（没货）；「候选渠道当前都不可用」才是 `503`。
+**开放但没有任何渠道供给**同样是 `400`（没货）；「候选渠道当前都不可用」才是 `503`。
 
 ### 2.2 账本：路由主键（剩余额度 × 速度 × 可靠性）＋ 健康度观察
 
@@ -173,7 +175,7 @@
 
 #### 2.4.1 解析
 
-对外名单精确匹配 → canonical。家族外回 `400 unknown_model`；家族内但没有任何渠道供给
+对外名单精确匹配 → canonical。不在开放集合回 `400 unknown_model`；开放但没有任何渠道供给
 回 `400`（没货）。日志的 `model` 写 canonical 名。
 
 #### 2.4.2 候选收集
@@ -230,8 +232,9 @@
 1. **语义**：用户表达「这个模型只走这家」，不是「排在最前」。
 2. **锁定与顺延**：偏好渠道可用（未冷却、凭据有效）时 `attempts` 只有它；
    整家不可用才用其余候选，并在网关日志写明原因。
-3. **覆盖范围**：按注册表供给家数 ≥ 2 派生（`prefsCanonicals()`）—— 单渠道供给的模型
-   没有偏好语义，UI 不渲染下拉。落点见 [STORAGE-CONVENTION.md](./STORAGE-CONVENTION.md)。
+3. **覆盖范围**：按注册表供给家数 ≥ 2 派生（`prefsCanonicals()`）—— 单渠道供给的模型没有
+   偏好语义，界面不给可选项。入口在 设置 → 模型（见 [WEB-CONSOLE.md](./WEB-CONSOLE.md)），
+   落点见 [STORAGE-CONVENTION.md](./STORAGE-CONVENTION.md)。
 
 #### 2.4.5 候选过滤
 
@@ -860,7 +863,7 @@ hasChannel(cid?: string): boolean;
 
 - `/v1/chat/completions`：**池路由** —— 客户端用 **deepseek 裸模型名**请求，渠道由网关按
   账号池剩余额度自动挑（见 §2.4）。模型名先过**入站模型解析**（剥 `[1m]` 后缀与
-  `modelmux/` 前缀，再对对外名单精确匹配）；家族外的名字一律 400。
+  `modelmux/` 前缀，再对对外名单精确匹配）；不在开放集合的名字一律 400。
 - `/v1/models`：读**统一模型注册表** `~/.modelmux/models.json`（缺失/损坏时回落随包默认表，
   应答带 `registry_source` 说明来源），见 [MODEL-CATALOG.md](./MODEL-CATALOG.md)。
 - `/health`：报告**整体**状态 + 每个渠道一行（登录/池子/是否上架），而不是单个渠道。
